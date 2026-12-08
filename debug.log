@@ -1,0 +1,20 @@
+warning: unused import: `xkbcommon::xkb`
+  --> src/main.rs:37:5
+   |
+37 | use xkbcommon::xkb;
+   |     ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `layer` (bin "layer") generated 1 warning (run `cargo fix --bin "layer" -p layer` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running `target/release/layer`
+loaded 77 entries
+keyboard bound
+roundtrip 0 ok
+kb enter
+roundtrip 1 ok
+roundtrip 2 ok
+startup: configured=true kb_bound=true
+entering loop
+loop exited

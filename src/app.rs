@@ -1,0 +1,444 @@
+use smithay_client_toolkit::{
+    compositor::CompositorHandler,
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_registry,
+    delegate_seat, delegate_shm,
+    output::{OutputHandler, OutputState},
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    seat::{
+        Capability, SeatHandler, SeatState,
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers},
+    },
+    shell::{
+        WaylandSurface,
+        wlr_layer::{
+            KeyboardInteractivity, LayerShellHandler, LayerSurface, LayerSurfaceConfigure,
+        },
+    },
+    shm::{Shm, ShmHandler, slot::SlotPool},
+};
+use wayland_client::{
+    Connection, QueueHandle,
+    protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface},
+};
+
+use crate::config::Config;
+use crate::entries::Entry;
+use crate::renderer::{draw_text, fill_rect};
+
+pub struct App {
+    pub(crate) registry: RegistryState,
+    pub(crate) output: OutputState,
+    pub(crate) seat: SeatState,
+    pub(crate) shm: Shm,
+    pub(crate) pool: SlotPool,
+    pub(crate) layer: LayerSurface,
+    pub(crate) entries: Vec<Entry>,
+    pub(crate) filtered: Vec<usize>,
+    pub(crate) query: String,
+    pub(crate) selected: usize,
+    pub(crate) scroll: usize,
+    pub(crate) kb: Option<wl_keyboard::WlKeyboard>,
+    pub(crate) configured: bool,
+    pub(crate) exit: bool,
+    pub(crate) launch_exec: Option<String>,
+    pub(crate) config: Config,
+}
+
+impl App {
+    fn refilter(&mut self) {
+        let q = self.query.to_lowercase();
+        self.filtered = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.name.to_lowercase().contains(&q))
+            .map(|(i, _)| i)
+            .collect();
+        self.selected = 0;
+        self.scroll = 0;
+    }
+
+    fn draw(&mut self) {
+        let stride = self.config.style.screen_width as usize * 4;
+        let (buffer, canvas) = self
+            .pool
+            .create_buffer(
+                self.config.style.screen_width as i32,
+                self.config.style.screen_height as i32,
+                stride as i32,
+                wl_shm::Format::Argb8888,
+            )
+            .expect("create_buffer");
+
+        for px in canvas.chunks_exact_mut(4) {
+            px.copy_from_slice(&self.config.theme.bg);
+        }
+        fill_rect(
+            canvas,
+            stride,
+            0,
+            0,
+            self.config.style.screen_width as i32,
+            self.config.style.screen_height as i32,
+            self.config.style.radius_window,
+            self.config.theme.border,
+        );
+
+        fill_rect(
+            canvas,
+            stride,
+            self.config.style.border_width,
+            self.config.style.border_width,
+            self.config.style.screen_width as i32 - 2 * self.config.style.border_width,
+            self.config.style.screen_height as i32 - 2 * self.config.style.border_width,
+            (self.config.style.radius_window - self.config.style.border_width).max(0),
+            self.config.theme.bg,
+        );
+        fill_rect(
+            canvas,
+            stride,
+            self.config.style.search_padding,
+            self.config.style.search_padding,
+            self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
+            self.config.style.item_height,
+            self.config.style.radius_window,
+            self.config.theme.bg_input,
+        );
+
+        let shown = if self.query.is_empty() {
+            "TYPE TO SEARCH".to_string()
+        } else {
+            self.query.clone()
+        };
+        let color = if self.query.is_empty() {
+            self.config.theme.fg
+        } else {
+            self.config.theme.fg
+        };
+        draw_text(
+            canvas,
+            stride,
+            self.config.style.search_padding + 10,
+            self.config.style.search_padding + self.config.style.item_height / 2 - 7,
+            &shown,
+            color,
+            2,
+            self.config.style.screen_width,
+            self.config.style.search_padding,
+        );
+
+        let list_top = self.config.style.search_padding
+            + self.config.style.item_height
+            + self.config.style.search_padding;
+        let visible_rows =
+            ((self.config.style.screen_height as i32 - list_top - self.config.style.search_padding)
+                / self.config.style.item_height)
+                .max(1) as usize;
+
+        if self.selected < self.scroll {
+            self.scroll = self.selected;
+        }
+        if self.selected >= self.scroll + visible_rows {
+            self.scroll = self.selected + 1 - visible_rows;
+        }
+
+        for (row, idx) in self
+            .filtered
+            .iter()
+            .enumerate()
+            .skip(self.scroll)
+            .take(visible_rows)
+        {
+            let y = list_top + (row - self.scroll) as i32 * self.config.style.item_height;
+            if row == self.selected {
+                fill_rect(
+                    canvas,
+                    stride,
+                    self.config.style.search_padding,
+                    y,
+                    self.config.style.screen_width - self.config.style.search_padding * 2,
+                    self.config.style.item_height,
+                    self.config.style.radius_item,
+                    self.config.theme.selection,
+                );
+                fill_rect(
+                    canvas,
+                    stride,
+                    self.config.style.search_padding,
+                    y,
+                    3,
+                    self.config.style.item_height,
+                    self.config.style.radius_item,
+                    self.config.theme.accent,
+                );
+            }
+            let e = &self.entries[*idx];
+            draw_text(
+                canvas,
+                stride,
+                self.config.style.search_padding + 14,
+                y + 10,
+                &e.name,
+                self.config.theme.fg,
+                2,
+                self.config.style.screen_width,
+                self.config.style.search_padding,
+            );
+        }
+
+        if self.filtered.is_empty() {
+            draw_text(
+                canvas,
+                stride,
+                self.config.style.search_padding + 14,
+                list_top + 10,
+                "NO MATCHES",
+                self.config.theme.fg,
+                2,
+                self.config.style.screen_width,
+                self.config.style.search_padding,
+            );
+        }
+
+        let s = self.layer.wl_surface();
+        s.attach(Some(buffer.wl_buffer()), 0, 0);
+        s.damage_buffer(
+            0,
+            0,
+            self.config.style.screen_width as i32,
+            self.config.style.screen_height as i32,
+        );
+        s.commit();
+    }
+}
+
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
+    }
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
+    fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+}
+
+impl OutputHandler for App {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output
+    }
+    fn new_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+    fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
+}
+
+impl LayerShellHandler for App {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
+        self.exit = true;
+    }
+
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &LayerSurface,
+        _: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        self.configured = true;
+        self.layer
+            .set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
+        self.draw();
+    }
+}
+
+impl SeatHandler for App {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat
+    }
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        cap: Capability,
+    ) {
+        if cap == Capability::Keyboard && self.kb.is_none() {
+            match self.seat.get_keyboard::<App, App>(qh, &seat, None) {
+                Ok(kb) => {
+                    eprintln!("keyboard bound");
+                    self.kb = Some(kb);
+                }
+                Err(e) => eprintln!("keyboard bind failed: {e}"),
+            }
+        }
+    }
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        cap: Capability,
+    ) {
+        if cap == Capability::Keyboard {
+            if let Some(kb) = self.kb.take() {
+                kb.release();
+            }
+        }
+    }
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl KeyboardHandler for App {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+        eprintln!("kb enter");
+    }
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+        eprintln!("kb leave");
+    }
+
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        ev: KeyEvent,
+    ) {
+        eprintln!("key: {:?}", ev.keysym);
+
+        match ev.keysym {
+            Keysym::Escape => {
+                self.exit = true;
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                if let Some(&idx) = self.filtered.get(self.selected) {
+                    self.launch_exec = Some(self.entries[idx].exec.clone());
+                }
+                self.exit = true;
+                return;
+            }
+            Keysym::BackSpace => {
+                self.query.pop();
+                self.refilter();
+                self.draw();
+                return;
+            }
+            Keysym::Up => {
+                if !self.filtered.is_empty() {
+                    self.selected = self.selected.saturating_sub(1);
+                }
+                self.draw();
+                return;
+            }
+            Keysym::Down => {
+                if !self.filtered.is_empty() && self.selected + 1 < self.filtered.len() {
+                    self.selected += 1;
+                }
+                self.draw();
+                return;
+            }
+            _ => {}
+        }
+
+        // Handle printable text directly via smithay-client-toolkit's utf8 field
+        if let Some(text) = &ev.utf8 {
+            let mut changed = false;
+            for c in text.chars() {
+                if !c.is_control() {
+                    self.query.push(c);
+                    changed = true;
+                }
+            }
+            if changed {
+                self.refilter();
+                self.draw();
+            }
+        }
+    }
+
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _layout: u32,
+    ) {
+    }
+}
+
+impl ShmHandler for App {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_compositor!(App);
+delegate_output!(App);
+delegate_shm!(App);
+delegate_layer!(App);
+delegate_registry!(App);
+delegate_seat!(App);
+delegate_keyboard!(App);
+
+impl ProvidesRegistryState for App {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry
+    }
+    registry_handlers![OutputState, SeatState];
+}

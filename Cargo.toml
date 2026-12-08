@@ -1,0 +1,13 @@
+[package]
+name = "ahoiprank"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+smithay-client-toolkit = "0.19"
+calloop = { version = "0.13", features = ["signals"] }
+calloop-wayland-source = "0.3"
+wayland-client = "0.31"
+xkbcommon = "0.7"
