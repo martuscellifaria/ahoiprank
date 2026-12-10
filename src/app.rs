@@ -109,7 +109,7 @@ impl App {
         );
 
         let shown = if self.query.is_empty() {
-            "TYPE TO SEARCH".to_string()
+            "Search...".to_string()
         } else {
             self.query.clone()
         };
@@ -122,12 +122,14 @@ impl App {
             canvas,
             stride,
             self.config.style.search_padding + 10,
-            self.config.style.search_padding + self.config.style.item_height / 2 - 7,
+            self.config.style.search_padding
+                + (self.config.style.item_height - self.config.style.font_size_search) / 2,
             &shown,
             color,
-            2,
+            self.config.style.font_size_search as f32,
             self.config.style.screen_width,
             self.config.style.search_padding,
+            self.config.style.font_bold,
         );
 
         let list_top = self.config.style.search_padding
@@ -206,12 +208,13 @@ impl App {
                     + 14
                     + self.config.style.icon_size
                     + self.config.style.icon_spacing,
-                y + 10,
+                y + (self.config.style.item_height - self.config.style.font_size_title) / 2,
                 &e.name,
                 theme.fg,
-                2,
+                self.config.style.font_size_title as f32,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
+                self.config.style.font_bold,
             );
         }
 
@@ -220,12 +223,14 @@ impl App {
                 canvas,
                 stride,
                 self.config.style.search_padding + 14,
-                list_top + 10,
+                list_top
+                    + (self.config.style.item_height - self.config.style.font_size_comment) / 2,
                 "NO MATCHES",
                 theme.fg,
-                2,
+                self.config.style.font_size_comment as f32,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
+                self.config.style.font_bold,
             );
         }
 

@@ -15,3 +15,5 @@ xdg = "2"
 image = { version = "0.25", default-features = false, features = ["png"] }
 resvg = "0.44"
 usvg = "0.44"
+fontdue = "0.9"
+fontdb = "0.22"
