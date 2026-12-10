@@ -44,6 +44,7 @@ pub struct App {
     pub(crate) launch_exec: Option<String>,
     pub(crate) config: Config,
     pub(crate) icons: std::collections::HashMap<String, Option<Vec<u8>>>,
+    pub(crate) fonts: crate::font::Fonts,
 }
 
 impl App {
@@ -129,6 +130,7 @@ impl App {
             self.config.style.font_size_search as f32,
             self.config.style.screen_width,
             self.config.style.search_padding,
+            &self.fonts,
             self.config.style.font_bold,
         );
 
@@ -179,7 +181,7 @@ impl App {
             }
             let e = &self.entries[*idx];
 
-            let icon_x = self.config.style.search_padding + 14;
+            let icon_x = self.config.style.search_padding + 12;
             let icon_y = y + (self.config.style.item_height - self.config.style.icon_size) / 2;
             match self.icons.get(&e.icon).and_then(|o| o.as_ref()) {
                 Some(bytes) => draw_icon(
@@ -205,7 +207,7 @@ impl App {
                 canvas,
                 stride,
                 self.config.style.search_padding
-                    + 14
+                    + 12
                     + self.config.style.icon_size
                     + self.config.style.icon_spacing,
                 y + (self.config.style.item_height - self.config.style.font_size_title) / 2,
@@ -214,6 +216,7 @@ impl App {
                 self.config.style.font_size_title as f32,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
+                &self.fonts,
                 self.config.style.font_bold,
             );
         }
@@ -222,14 +225,15 @@ impl App {
             draw_text(
                 canvas,
                 stride,
-                self.config.style.search_padding + 14,
+                self.config.style.search_padding + 12,
                 list_top
                     + (self.config.style.item_height - self.config.style.font_size_comment) / 2,
-                "NO MATCHES",
+                "No matches",
                 theme.fg,
                 self.config.style.font_size_comment as f32,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
+                &self.fonts,
                 self.config.style.font_bold,
             );
         }
@@ -418,7 +422,6 @@ impl KeyboardHandler for App {
             _ => {}
         }
 
-        // Handle printable text directly via smithay-client-toolkit's utf8 field
         if let Some(text) = &ev.utf8 {
             let mut changed = false;
             for c in text.chars() {

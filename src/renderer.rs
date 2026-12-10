@@ -1,4 +1,5 @@
 // use crate::font::glyph;
+use crate::font::Fonts;
 
 pub fn put(buf: &mut [u8], stride: usize, x: i32, y: i32, px: [u8; 4]) {
     if x < 0 || y < 0 {
@@ -73,15 +74,15 @@ pub fn draw_text(
     y: i32,
     text: &str,
     px: [u8; 4],
-    size: f32, // was: scale: i32
+    size: f32,
     width: i32,
     pad: i32,
+    fonts: &Fonts,
     bold: bool,
 ) {
-    let fonts = crate::font::get_fonts();
     let font = if bold { &fonts.bold } else { &fonts.regular };
     let mut pen_x = x as f32;
-    let baseline_y = y as f32 + size; // approx: y is top, push down by size
+    let baseline_y = y as f32 + size;
 
     for ch in text.chars() {
         let (metrics, bitmap) = font.rasterize(ch, size);
@@ -94,9 +95,7 @@ pub fn draw_text(
                     if cov == 0 {
                         continue;
                     }
-                    // blend coverage as alpha over dst
                     let a = cov as u32;
-                    // tint px with coverage
                     let src = [
                         (px[0] as u32 * a / 255) as u8,
                         (px[1] as u32 * a / 255) as u8,
@@ -113,43 +112,6 @@ pub fn draw_text(
         }
     }
 }
-
-// pub fn draw_text(
-//     buf: &mut [u8],
-//     stride: usize,
-//     x: i32,
-//     y: i32,
-//     text: &str,
-//     px: [u8; 4],
-//     scale: i32,
-//     width: i32,
-//     pad: i32,
-// ) {
-//     let mut cx = x;
-//     for ch in text.chars() {
-//         let g = glyph(ch);
-//         for (row, bits) in g.iter().enumerate() {
-//             for col in 0..5 {
-//                 if bits & (1 << (4 - col)) != 0 {
-//                     fill_rect(
-//                         buf,
-//                         stride,
-//                         cx + col as i32 * scale,
-//                         y + row as i32 * scale,
-//                         scale,
-//                         scale,
-//                         0,
-//                         px,
-//                     );
-//                 }
-//             }
-//         }
-//         cx += 6 * scale;
-//         if cx > width as i32 - pad {
-//             break;
-//         }
-//     }
-// }
 
 pub fn draw_icon(buf: &mut [u8], stride: usize, x: i32, y: i32, size: i32, src: &[u8]) {
     for row in 0..size {

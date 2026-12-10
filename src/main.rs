@@ -31,6 +31,8 @@ use config::Config;
 use entries::load_entries;
 use launcher::launch;
 
+use crate::font::Fonts;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env().expect("wayland");
     let (globals, event_queue) = registry_queue_init::<App>(&conn).expect("registry");
@@ -74,6 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &shm,
     )
     .expect("slot pool");
+    let fonts = font::get_fonts(&config.style.font_family);
 
     let mut app = App {
         registry: RegistryState::new(&globals),
@@ -93,6 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         exit: false,
         launch_exec: None,
         config,
+        fonts,
     };
 
     app.layer.commit();
