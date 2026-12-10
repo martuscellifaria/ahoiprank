@@ -10,13 +10,27 @@ pub fn resolve_icon(name: &str) -> Option<PathBuf> {
         const SIZES: &[&str] = &[
             "16x16", "24x24", "32x32", "48x48", "64x64", "128x128", "256x256",
         ];
+        const THEMES: &[&str] = &["hicolor", "Adwaita", "Humanity"];
+        const CATEGORIES: &[&str] = &[
+            "apps",
+            "devices",
+            "places",
+            "categories",
+            "mimetypes",
+            "status",
+            "actions",
+        ];
         let base = BaseDirectories::new().ok()?;
         let dirs = std::iter::once(base.get_data_home()).chain(base.get_data_dirs());
         for dir in dirs {
             for size in SIZES {
-                let p = dir.join(format!("icons/hicolor/{size}/apps/{name}.png"));
-                if p.is_file() {
-                    return Some(p);
+                for theme in THEMES {
+                    for category in CATEGORIES {
+                        let p = dir.join(format!("icons/{theme}/{size}/{category}/{name}.png"));
+                        if p.is_file() {
+                            return Some(p);
+                        }
+                    }
                 }
             }
             let p = dir.join(format!("icons/hicolor/scalable/apps/{name}.svg"));

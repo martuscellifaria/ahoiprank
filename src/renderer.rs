@@ -10,6 +10,23 @@ pub fn put(buf: &mut [u8], stride: usize, x: i32, y: i32, px: [u8; 4]) {
     }
 }
 
+pub fn blend(buf: &mut [u8], stride: usize, x: i32, y: i32, src: [u8; 4]) {
+    if x < 0 || y < 0 {
+        return;
+    }
+    let off = (y as usize) * stride + (x as usize) * 4;
+    if off + 4 > buf.len() {
+        return;
+    }
+    let dst = &mut buf[off..off + 4];
+    let a = src[3] as u32;
+    for i in 0..3 {
+        let s = (src[i] as u32 * a) / 255;
+        dst[i] = ((s + dst[i] as u32 * (255 - a) / 255) as u8).min(255);
+    }
+    dst[3] = 255;
+}
+
 pub fn fill_rect(
     buf: &mut [u8],
     stride: usize,
@@ -90,7 +107,7 @@ pub fn draw_icon(buf: &mut [u8], stride: usize, x: i32, y: i32, size: i32, src: 
     for row in 0..size {
         for col in 0..size {
             let o = ((row * size + col) * 4) as usize;
-            put(
+            blend(
                 buf,
                 stride,
                 x + col,
