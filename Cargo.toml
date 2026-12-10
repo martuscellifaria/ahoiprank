@@ -11,3 +11,7 @@ calloop = { version = "0.13", features = ["signals"] }
 calloop-wayland-source = "0.3"
 wayland-client = "0.31"
 xkbcommon = "0.7"
+xdg = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = "0.44"
+usvg = "0.44"

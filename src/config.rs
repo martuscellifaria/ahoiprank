@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use std::fs::File;
 use std::io::BufReader;
+use xdg::BaseDirectories;
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -8,13 +9,31 @@ pub struct Config {
     pub text_editor: String,
     pub terminal: String,
     pub style: Style,
-    pub theme: Theme,
+    pub theme: String,
 }
 
 impl Config {
-    pub fn load(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let contents = std::fs::read_to_string(path)?;
-        return Ok(serde_json::from_str(&contents)?);
+    pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
+        let base = BaseDirectories::new()?;
+        let path = base.get_config_home().join("ahoiprank").join("config.json");
+
+        // let mut dotfiles: Vec<String> = vec![];
+        // for entry in std::fs::read_dir(&config_home)? {
+        //     let entry = entry?;
+        //     let path = entry.path();
+        //     if path.is_dir() {
+        //         dotfiles.push(path.display().to_string());
+        //     }
+        // }
+        let contents = std::fs::read_to_string(&path).unwrap_or_else(|_| String::new());
+
+        let cfg: Config = serde_json::from_str(&contents).unwrap_or_default();
+
+        Ok(cfg)
+    }
+
+    pub fn load_theme(&self) -> Result<Theme, Box<dyn std::error::Error>> {
+        Theme::load(&self.theme)
     }
 }
 
@@ -24,7 +43,7 @@ impl Default for Config {
             text_editor: "vim".to_string(),
             terminal: "alacritty".to_string(),
             style: Style::default(),
-            theme: Theme::default(),
+            theme: "default".to_string(),
         }
     }
 }
@@ -113,6 +132,41 @@ pub struct Theme {
     pub status_bar_bg: [u8; 4],
     pub status_bar_fg: [u8; 4],
     pub status_bar_pill: [u8; 4],
+}
+
+impl Theme {
+    pub fn load(name: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let base = BaseDirectories::new()?;
+        let path = base
+            .get_config_home()
+            .join("ahoiprank")
+            .join("themes")
+            .join(format!("{name}.json"));
+
+        if path.exists() {
+            let contents = std::fs::read_to_string(&path)?;
+            Ok(serde_json::from_str(&contents)?)
+        } else {
+            Ok(Theme::default())
+        }
+    }
+    pub fn list_available() -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let base = BaseDirectories::new()?;
+        let dir = base.get_config_home().join("ahoiprank").join("themes");
+        let mut names = Vec::new();
+        if dir.is_dir() {
+            for entry in std::fs::read_dir(&dir)? {
+                let path = entry?.path();
+                if path.extension().and_then(|e| e.to_str()) == Some("json") {
+                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                        names.push(stem.to_string());
+                    }
+                }
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
 }
 
 impl Default for Theme {

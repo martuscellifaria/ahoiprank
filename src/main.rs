@@ -21,6 +21,7 @@ mod app;
 mod config;
 mod entries;
 mod font;
+mod icon;
 mod launcher;
 mod renderer;
 mod ui;
@@ -30,7 +31,7 @@ use config::Config;
 use entries::load_entries;
 use launcher::launch;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env().expect("wayland");
     let (globals, event_queue) = registry_queue_init::<App>(&conn).expect("registry");
     let qh = event_queue.handle();
@@ -40,12 +41,23 @@ fn main() {
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let seat = SeatState::new(&globals, &qh);
 
-    let config = Config::load("config.json").unwrap_or_else(|e| {
+    let config = Config::load().unwrap_or_else(|e| {
         eprintln!("config load failed ({e}), using defaults");
         Config::default()
     });
+    config.load_theme()?;
     let entries = load_entries();
-    eprintln!("loaded {} entries", entries.len());
+    let icons: std::collections::HashMap<String, Option<Vec<u8>>> = entries
+        .iter()
+        .map(|e| {
+            (
+                e.icon.clone(),
+                icon::load_icon(&e.icon, config.style.icon_size as u32),
+            )
+        })
+        .collect();
+    let ok = icons.values().filter(|v| v.is_some()).count();
+    eprintln!("icons loaded: {ok} / {}", icons.len());
     let filtered: Vec<usize> = (0..entries.len()).collect();
 
     let surface = compositor.create_surface(&qh);
@@ -71,6 +83,7 @@ fn main() {
         pool,
         layer,
         entries,
+        icons,
         filtered,
         query: String::new(),
         selected: 0,
@@ -111,4 +124,5 @@ fn main() {
     if let Some(exec) = app.launch_exec.take() {
         launch(&exec);
     }
+    return Ok(());
 }

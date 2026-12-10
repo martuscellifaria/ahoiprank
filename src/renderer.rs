@@ -85,3 +85,18 @@ pub fn draw_text(
         }
     }
 }
+
+pub fn draw_icon(buf: &mut [u8], stride: usize, x: i32, y: i32, size: i32, src: &[u8]) {
+    for row in 0..size {
+        for col in 0..size {
+            let o = ((row * size + col) * 4) as usize;
+            put(
+                buf,
+                stride,
+                x + col,
+                y + row,
+                [src[o], src[o + 1], src[o + 2], src[o + 3]],
+            );
+        }
+    }
+}

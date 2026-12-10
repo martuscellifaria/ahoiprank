@@ -24,7 +24,7 @@ use wayland_client::{
 
 use crate::config::Config;
 use crate::entries::Entry;
-use crate::renderer::{draw_text, fill_rect};
+use crate::renderer::{draw_icon, draw_text, fill_rect};
 
 pub struct App {
     pub(crate) registry: RegistryState,
@@ -43,6 +43,7 @@ pub struct App {
     pub(crate) exit: bool,
     pub(crate) launch_exec: Option<String>,
     pub(crate) config: Config,
+    pub(crate) icons: std::collections::HashMap<String, Option<Vec<u8>>>,
 }
 
 impl App {
@@ -60,6 +61,7 @@ impl App {
     }
 
     fn draw(&mut self) {
+        let theme = self.config.load_theme().unwrap_or_default();
         let stride = self.config.style.screen_width as usize * 4;
         let (buffer, canvas) = self
             .pool
@@ -72,7 +74,7 @@ impl App {
             .expect("create_buffer");
 
         for px in canvas.chunks_exact_mut(4) {
-            px.copy_from_slice(&self.config.theme.bg);
+            px.copy_from_slice(&theme.bg);
         }
         fill_rect(
             canvas,
@@ -82,7 +84,7 @@ impl App {
             self.config.style.screen_width as i32,
             self.config.style.screen_height as i32,
             self.config.style.radius_window,
-            self.config.theme.border,
+            theme.border,
         );
 
         fill_rect(
@@ -93,7 +95,7 @@ impl App {
             self.config.style.screen_width as i32 - 2 * self.config.style.border_width,
             self.config.style.screen_height as i32 - 2 * self.config.style.border_width,
             (self.config.style.radius_window - self.config.style.border_width).max(0),
-            self.config.theme.bg,
+            theme.bg,
         );
         fill_rect(
             canvas,
@@ -103,7 +105,7 @@ impl App {
             self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
             self.config.style.item_height,
             self.config.style.radius_window,
-            self.config.theme.bg_input,
+            theme.bg_input,
         );
 
         let shown = if self.query.is_empty() {
@@ -112,9 +114,9 @@ impl App {
             self.query.clone()
         };
         let color = if self.query.is_empty() {
-            self.config.theme.fg
+            theme.fg
         } else {
-            self.config.theme.fg
+            theme.fg
         };
         draw_text(
             canvas,
@@ -160,7 +162,7 @@ impl App {
                     self.config.style.screen_width - self.config.style.search_padding * 2,
                     self.config.style.item_height,
                     self.config.style.radius_item,
-                    self.config.theme.selection,
+                    theme.selection,
                 );
                 fill_rect(
                     canvas,
@@ -170,17 +172,43 @@ impl App {
                     3,
                     self.config.style.item_height,
                     self.config.style.radius_item,
-                    self.config.theme.accent,
+                    theme.accent,
                 );
             }
             let e = &self.entries[*idx];
+
+            let icon_x = self.config.style.search_padding + 14;
+            let icon_y = y + (self.config.style.item_height - self.config.style.icon_size) / 2;
+            match self.icons.get(&e.icon).and_then(|o| o.as_ref()) {
+                Some(bytes) => draw_icon(
+                    canvas,
+                    stride,
+                    icon_x,
+                    icon_y,
+                    self.config.style.icon_size,
+                    bytes,
+                ),
+                None => fill_rect(
+                    canvas,
+                    stride,
+                    icon_x,
+                    icon_y,
+                    self.config.style.icon_size,
+                    self.config.style.icon_size,
+                    self.config.style.radius_item,
+                    theme.fg_dim,
+                ),
+            }
             draw_text(
                 canvas,
                 stride,
-                self.config.style.search_padding + 14,
+                self.config.style.search_padding
+                    + 14
+                    + self.config.style.icon_size
+                    + self.config.style.icon_spacing,
                 y + 10,
                 &e.name,
-                self.config.theme.fg,
+                theme.fg,
                 2,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
@@ -194,7 +222,7 @@ impl App {
                 self.config.style.search_padding + 14,
                 list_top + 10,
                 "NO MATCHES",
-                self.config.theme.fg,
+                theme.fg,
                 2,
                 self.config.style.screen_width,
                 self.config.style.search_padding,
