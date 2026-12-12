@@ -95,13 +95,7 @@ pub fn draw_text(
                     if cov == 0 {
                         continue;
                     }
-                    let a = cov as u32;
-                    let src = [
-                        (px[0] as u32 * a / 255) as u8,
-                        (px[1] as u32 * a / 255) as u8,
-                        (px[2] as u32 * a / 255) as u8,
-                        255,
-                    ];
+                    let src = [px[0], px[1], px[2], cov];
                     blend(buf, stride, gx + col as i32, gy + row as i32, src);
                 }
             }

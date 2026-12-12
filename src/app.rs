@@ -22,9 +22,9 @@ use wayland_client::{
     protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface},
 };
 
-use crate::config::Config;
 use crate::entries::Entry;
 use crate::renderer::{draw_icon, draw_text, fill_rect};
+use crate::{config::Config, entries::fuzzy_score_multi};
 
 pub struct App {
     pub(crate) registry: RegistryState,
@@ -50,13 +50,15 @@ pub struct App {
 impl App {
     fn refilter(&mut self) {
         let q = self.query.to_lowercase();
-        self.filtered = self
+        let mut scored: Vec<(usize, f64)> = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.name.to_lowercase().contains(&q))
-            .map(|(i, _)| i)
+            .map(|(i, e)| (i, fuzzy_score_multi(&q, &e.name.to_lowercase())))
+            .filter(|(_, s)| *s > -1e8)
             .collect();
+        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        self.filtered = scored.into_iter().map(|(i, _)| i).collect();
         self.selected = 0;
         self.scroll = 0;
     }
@@ -104,7 +106,8 @@ impl App {
             self.config.style.search_padding,
             self.config.style.search_padding,
             self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
-            self.config.style.item_height,
+            (self.config.style.font_size_search as f32 * 1.2) as i32
+                + 2 * self.config.style.search_padding,
             self.config.style.radius_window,
             theme.bg_input,
         );
@@ -115,7 +118,7 @@ impl App {
             self.query.clone()
         };
         let color = if self.query.is_empty() {
-            theme.fg
+            theme.fg_dim
         } else {
             theme.fg
         };
@@ -168,16 +171,6 @@ impl App {
                     self.config.style.radius_item,
                     theme.selection,
                 );
-                fill_rect(
-                    canvas,
-                    stride,
-                    self.config.style.search_padding,
-                    y,
-                    3,
-                    self.config.style.item_height,
-                    self.config.style.radius_item,
-                    theme.accent,
-                );
             }
             let e = &self.entries[*idx];
 
@@ -210,9 +203,26 @@ impl App {
                     + 12
                     + self.config.style.icon_size
                     + self.config.style.icon_spacing,
-                y + (self.config.style.item_height - self.config.style.font_size_title) / 2,
+                y + (self.config.style.item_height - self.config.style.font_size_title) / 4,
                 &e.name,
                 theme.fg,
+                self.config.style.font_size_title as f32,
+                self.config.style.screen_width,
+                self.config.style.search_padding,
+                &self.fonts,
+                self.config.style.font_bold,
+            );
+            draw_text(
+                canvas,
+                stride,
+                self.config.style.search_padding
+                    + 12
+                    + self.config.style.icon_size
+                    + self.config.style.icon_spacing,
+                y + ((self.config.style.item_height - self.config.style.font_size_title) / 2)
+                    + self.config.style.font_size_comment / 2,
+                &e.comment,
+                theme.fg_dim,
                 self.config.style.font_size_title as f32,
                 self.config.style.screen_width,
                 self.config.style.search_padding,

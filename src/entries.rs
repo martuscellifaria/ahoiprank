@@ -157,7 +157,7 @@ fn fuzzy_score(term: &str, target: &str) -> f64 {
     score
 }
 
-fn fuzzy_score_multi(query: &str, target: &str) -> f64 {
+pub fn fuzzy_score_multi(query: &str, target: &str) -> f64 {
     let terms: Vec<&str> = query.split_whitespace().collect();
     if terms.is_empty() {
         return 0.0;

@@ -177,7 +177,7 @@ impl Default for Theme {
             fg: parse_hex("#d8dee9"),
             fg_dim: parse_hex("#616e88"),
             border: parse_hex("#4c566aff"),
-            selection: parse_hex("#434c5"),
+            selection: parse_hex("#434c5e"),
             accent: parse_hex("#88c0d0"),
             status_bar_bg: parse_hex("#292e39"),
             status_bar_fg: parse_hex("#d8dee9"),
