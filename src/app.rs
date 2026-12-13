@@ -100,14 +100,17 @@ impl App {
             (self.config.style.radius_window - self.config.style.border_width).max(0),
             theme.bg,
         );
+
+        let search_h = (self.config.style.font_size_search as f32 * 0.4) as i32
+            + 2 * self.config.style.search_padding;
+
         fill_rect(
             canvas,
             stride,
             self.config.style.search_padding,
             self.config.style.search_padding,
             self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
-            (self.config.style.font_size_search as f32 * 1.2) as i32
-                + 2 * self.config.style.search_padding,
+            search_h,
             self.config.style.radius_window,
             theme.bg_input,
         );
@@ -122,12 +125,13 @@ impl App {
         } else {
             theme.fg
         };
+        // Search bar!
         draw_text(
             canvas,
             stride,
             self.config.style.search_padding + 10,
-            self.config.style.search_padding
-                + (self.config.style.item_height - self.config.style.font_size_search) / 2,
+            self.config.style.search_padding + search_h / 2
+                - 3 * self.config.style.font_size_search / 4,
             &shown,
             color,
             self.config.style.font_size_search as f32,
@@ -196,14 +200,17 @@ impl App {
                     theme.fg_dim,
                 ),
             }
+
+            let text_x = self.config.style.search_padding
+                + 12
+                + self.config.style.icon_size
+                + self.config.style.icon_spacing;
+            // App name!
             draw_text(
                 canvas,
                 stride,
-                self.config.style.search_padding
-                    + 12
-                    + self.config.style.icon_size
-                    + self.config.style.icon_spacing,
-                y + (self.config.style.item_height - self.config.style.font_size_title) / 4,
+                text_x,
+                y + self.config.style.item_height / 4 - self.config.style.font_size_title / 2,
                 &e.name,
                 theme.fg,
                 self.config.style.font_size_title as f32,
@@ -212,23 +219,23 @@ impl App {
                 &self.fonts,
                 self.config.style.font_bold,
             );
-            draw_text(
-                canvas,
-                stride,
-                self.config.style.search_padding
-                    + 12
-                    + self.config.style.icon_size
-                    + self.config.style.icon_spacing,
-                y + ((self.config.style.item_height - self.config.style.font_size_title) / 2)
-                    + self.config.style.font_size_comment / 2,
-                &e.comment,
-                theme.fg_dim,
-                self.config.style.font_size_title as f32,
-                self.config.style.screen_width,
-                self.config.style.search_padding,
-                &self.fonts,
-                self.config.style.font_bold,
-            );
+
+            if !e.comment.is_empty() {
+                // Comment!
+                draw_text(
+                    canvas,
+                    stride,
+                    text_x,
+                    y + 3 * self.config.style.item_height / 4 - self.config.style.font_size_comment,
+                    &e.comment,
+                    theme.fg_dim,
+                    self.config.style.font_size_comment as f32,
+                    self.config.style.screen_width,
+                    self.config.style.search_padding,
+                    &self.fonts,
+                    self.config.style.font_bold,
+                );
+            }
         }
 
         if self.filtered.is_empty() {
@@ -236,8 +243,8 @@ impl App {
                 canvas,
                 stride,
                 self.config.style.search_padding + 12,
-                list_top
-                    + (self.config.style.item_height - self.config.style.font_size_comment) / 2,
+                list_top + self.config.style.item_height / 2
+                    - self.config.style.font_size_comment / 2,
                 "No matches",
                 theme.fg,
                 self.config.style.font_size_comment as f32,

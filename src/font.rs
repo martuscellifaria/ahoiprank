@@ -27,11 +27,11 @@ pub fn get_fonts(family: &str) -> Fonts {
         let bytes = db
             .with_face_data(id, |data, _idx| data.to_vec())
             .expect("read font");
-        Font::from_bytes(bytes, FontSettings::default()).expect("fontdue parse")
+        return Font::from_bytes(bytes, FontSettings::default()).expect("fontdue parse");
     };
 
-    Fonts {
+    return Fonts {
         regular: load(fontdb::Weight::NORMAL),
         bold: load(fontdb::Weight::BOLD),
-    }
+    };
 }
