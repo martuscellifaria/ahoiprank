@@ -116,7 +116,7 @@ impl App {
         );
 
         let shown = if self.query.is_empty() {
-            "Search...".to_string()
+            "Search…".to_string()
         } else {
             self.query.clone()
         };
@@ -139,6 +139,7 @@ impl App {
             self.config.style.search_padding,
             &self.fonts,
             self.config.style.font_bold,
+            128,
         );
 
         let list_top = self.config.style.search_padding
@@ -218,6 +219,7 @@ impl App {
                 self.config.style.search_padding,
                 &self.fonts,
                 self.config.style.font_bold,
+                255,
             );
 
             if !e.comment.is_empty() {
@@ -234,6 +236,7 @@ impl App {
                     self.config.style.search_padding,
                     &self.fonts,
                     self.config.style.font_bold,
+                    255,
                 );
             }
         }
@@ -252,6 +255,7 @@ impl App {
                 self.config.style.search_padding,
                 &self.fonts,
                 self.config.style.font_bold,
+                255,
             );
         }
 

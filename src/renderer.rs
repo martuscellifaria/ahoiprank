@@ -79,6 +79,7 @@ pub fn draw_text(
     pad: i32,
     fonts: &Fonts,
     bold: bool,
+    opacity: u32,
 ) {
     let font = if bold { &fonts.bold } else { &fonts.regular };
     let lm = font.horizontal_line_metrics(size).unwrap();
@@ -98,12 +99,16 @@ pub fn draw_text(
                     if cov == 0 {
                         continue;
                     }
+                    let a = (cov as u32 * opacity) / 255;
+                    if a == 0 {
+                        continue;
+                    }
                     blend(
                         buf,
                         stride,
                         gx + col as i32,
                         gy + row as i32,
-                        [px[0], px[1], px[2], cov],
+                        [px[0], px[1], px[2], a as u8],
                     );
                 }
             }
