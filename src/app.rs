@@ -164,7 +164,22 @@ impl App {
             self.config.style.radius_window,
             theme.status_bar_pill,
         );
-        // let shown = "1. NORMAL"
+
+        let shown = "1.NORMAL";
+        draw_text(
+            canvas,
+            stride,
+            3 * self.config.style.status_bar_pill_padding,
+            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
+            &shown,
+            theme.status_bar_bg,
+            self.config.style.font_size_comment as f32,
+            self.config.style.screen_width,
+            self.config.style.search_padding,
+            &self.fonts,
+            self.config.style.font_bold,
+            255,
+        );
 
         let list_top = self.config.style.search_padding
             + self.config.style.item_height
