@@ -142,6 +142,30 @@ impl App {
             128,
         );
 
+        // Lets try a status bar
+        fill_rect(
+            canvas,
+            stride,
+            self.config.style.search_padding,
+            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
+            self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
+            self.config.style.status_bar_height,
+            self.config.style.radius_window,
+            theme.status_bar_bg,
+        );
+
+        fill_rect(
+            canvas,
+            stride,
+            2 * self.config.style.status_bar_pill_padding,
+            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
+            self.config.style.screen_width as i32 / 4,
+            self.config.style.status_bar_height,
+            self.config.style.radius_window,
+            theme.status_bar_pill,
+        );
+        // let shown = "1. NORMAL"
+
         let list_top = self.config.style.search_padding
             + self.config.style.item_height
             + self.config.style.search_padding;
