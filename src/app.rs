@@ -23,6 +23,7 @@ use wayland_client::{
 };
 
 use crate::entries::Entry;
+use crate::font::measure_text_width;
 use crate::renderer::{draw_icon, draw_text, fill_rect};
 use crate::{config::Config, entries::fuzzy_score_multi};
 
@@ -154,26 +155,33 @@ impl App {
             theme.status_bar_bg,
         );
 
+        let shown = "1.NORMAL";
+        let pill_x = 2 * self.config.style.status_bar_pill_padding;
+        let font_size = self.config.style.font_size_comment as f32;
+        let text_width =
+            measure_text_width(&shown, font_size, &self.fonts, self.config.style.font_bold);
+        let pill_width = text_width + 2 * self.config.style.status_bar_pill_padding;
+        let text_x = pill_x + (pill_width - text_width) / 2;
+
         fill_rect(
             canvas,
             stride,
-            2 * self.config.style.status_bar_pill_padding,
+            pill_x,
             self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
-            self.config.style.screen_width as i32 / 4,
+            pill_width,
             self.config.style.status_bar_height,
             self.config.style.radius_window,
             theme.status_bar_pill,
         );
 
-        let shown = "1.NORMAL";
         draw_text(
             canvas,
             stride,
-            3 * self.config.style.status_bar_pill_padding,
+            text_x,
             self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
             &shown,
             theme.status_bar_bg,
-            self.config.style.font_size_comment as f32,
+            font_size,
             self.config.style.screen_width,
             self.config.style.search_padding,
             &self.fonts,
@@ -181,9 +189,7 @@ impl App {
             255,
         );
 
-        let list_top = self.config.style.search_padding
-            + self.config.style.item_height
-            + self.config.style.search_padding;
+        let list_top = self.config.style.item_height + 2 * self.config.style.icon_spacing;
         let visible_rows =
             ((self.config.style.screen_height as i32 - list_top - self.config.style.search_padding)
                 / self.config.style.item_height)

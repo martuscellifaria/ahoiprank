@@ -35,3 +35,14 @@ pub fn get_fonts(family: &str) -> Fonts {
         bold: load(fontdb::Weight::BOLD),
     };
 }
+
+pub fn measure_text_width(text: &str, size: f32, fonts: &Fonts, bold: bool) -> i32 {
+    let font = if bold { &fonts.bold } else { &fonts.regular };
+
+    let mut width = 0.0f32;
+    for ch in text.chars() {
+        let (metrics, _) = font.rasterize(ch, size);
+        width += metrics.advance_width;
+    }
+    width.round() as i32
+}
