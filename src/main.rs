@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use calloop::{
     EventLoop,
@@ -27,28 +27,63 @@ mod renderer;
 mod ui;
 
 use app::App;
+use clap::Parser;
 use config::Config;
-use entries::load_entries;
+use entries::{load_dotfiles, load_entries};
 use launcher::launch;
 
-use crate::font::Fonts;
+#[derive(Parser, Debug)]
+#[command(version, about)]
+struct Args {
+    #[arg(short, long)]
+    query: Option<String>,
+
+    #[arg(short, long)]
+    verbose: bool,
+
+    /// Run in dotfiles mode
+    #[arg(long)]
+    dotfiles: bool,
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let t0 = Instant::now();
+    let args = Args::parse();
+
     let conn = Connection::connect_to_env().expect("wayland");
     let (globals, event_queue) = registry_queue_init::<App>(&conn).expect("registry");
     let qh = event_queue.handle();
+    eprintln!("wayland init: {:?}", t0.elapsed());
 
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
     let layer_shell = LayerShell::bind(&globals, &qh).expect("wlr-layer-shell");
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let seat = SeatState::new(&globals, &qh);
+    eprintln!("globals bound: {:?}", t0.elapsed());
 
     let config = Config::load().unwrap_or_else(|e| {
         eprintln!("config load failed ({e}), using defaults");
         Config::default()
     });
     config.load_theme()?;
-    let entries = load_entries();
+    eprintln!("config: {:?}", t0.elapsed());
+
+    let entries = if args.dotfiles {
+        load_dotfiles().unwrap_or_else(|e| {
+            eprintln!("dotfiles load failed: {e}");
+            Vec::new()
+        })
+    } else {
+        load_entries()
+    };
+    eprintln!("entries ({}): {:?}", entries.len(), t0.elapsed());
+
+    let mode = if args.dotfiles {
+        "2.DOTFILES"
+    } else {
+        "1.NORMAL"
+    };
+
     let icons: std::collections::HashMap<String, Option<Vec<u8>>> = entries
         .iter()
         .map(|e| {
@@ -59,7 +94,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .collect();
     let ok = icons.values().filter(|v| v.is_some()).count();
-    eprintln!("icons loaded: {ok} / {}", icons.len());
+    eprintln!("icons loaded: {ok} / {} ({:?})", icons.len(), t0.elapsed());
     let filtered: Vec<usize> = (0..entries.len()).collect();
 
     let surface = compositor.create_surface(&qh);
@@ -70,13 +105,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
     layer.set_exclusive_zone(-1);
+    eprintln!("layer setup: {:?}", t0.elapsed());
 
     let pool = SlotPool::new(
         (config.style.screen_width * config.style.screen_height * 4) as usize,
         &shm,
     )
     .expect("slot pool");
+    eprintln!("pool: {:?}", t0.elapsed());
+
     let fonts = font::get_fonts(&config.style.font_family);
+    eprintln!("fonts: {:?}", t0.elapsed());
 
     let mut app = App {
         registry: RegistryState::new(&globals),
@@ -97,6 +136,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         launch_exec: None,
         config,
         fonts,
+        held: None,
+        held_since: None,
+        last_repeat: None,
+        held_utf8: None,
+        mode: mode.to_string(),
     };
 
     app.layer.commit();
@@ -117,6 +161,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .insert(event_loop.handle())
         .unwrap();
 
+    let timer = calloop::timer::Timer::from_duration(Duration::from_millis(16));
+    event_loop
+        .handle()
+        .insert_source(timer, |_, _, app: &mut App| {
+            app.tick();
+            calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(16))
+        })
+        .unwrap();
+
+    eprintln!("startup took {:?}", t0.elapsed());
     eprintln!("entering loop");
     while !app.exit {
         event_loop

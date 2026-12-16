@@ -99,6 +99,45 @@ pub fn load_entries() -> Vec<Entry> {
     out
 }
 
+// pub fn load_dotfiles() -> Vec<Entry> {
+//     let base = BaseDirectories::new()?;
+//     let path = base.get_config_home();
+//
+//     let mut dotfiles: Vec<String> = vec![];
+//     for entry in std::fs::read_dir(&path)? {
+//         let entry = entry?;
+//         let path = entry.path();
+//         if path.is_dir() {
+//             dotfiles.push(path.display().to_string());
+//         }
+//     }
+// }
+
+pub fn load_dotfiles() -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
+    let base = BaseDirectories::new()?;
+    let path = base.get_config_home();
+
+    let mut dotfiles = Vec::new();
+    for entry in std::fs::read_dir(&path)? {
+        let entry = entry?;
+        let p = entry.path();
+        if p.is_dir() {
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_string();
+            dotfiles.push(Entry {
+                name,
+                exec: p.display().to_string(),
+                icon: String::new(),
+                comment: String::new(),
+            });
+        }
+    }
+    Ok(dotfiles)
+}
+
 fn fuzzy_score(term: &str, target: &str) -> f64 {
     if term.is_empty() {
         return 0.0;

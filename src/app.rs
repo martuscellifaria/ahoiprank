@@ -46,6 +46,11 @@ pub struct App {
     pub(crate) config: Config,
     pub(crate) icons: std::collections::HashMap<String, Option<Vec<u8>>>,
     pub(crate) fonts: crate::font::Fonts,
+    pub(crate) held: Option<Keysym>,
+    pub(crate) held_since: Option<std::time::Instant>,
+    pub(crate) last_repeat: Option<std::time::Instant>,
+    pub(crate) held_utf8: Option<String>,
+    pub(crate) mode: String,
 }
 
 impl App {
@@ -64,8 +69,81 @@ impl App {
         self.scroll = 0;
     }
 
+    fn apply_key(&mut self, keysym: Keysym, utf8: Option<&str>) {
+        match keysym {
+            Keysym::Escape => {
+                self.exit = true;
+                return;
+            }
+            Keysym::Return | Keysym::KP_Enter => {
+                if let Some(&idx) = self.filtered.get(self.selected) {
+                    self.launch_exec = Some(self.entries[idx].exec.clone());
+                }
+                self.exit = true;
+                return;
+            }
+            Keysym::BackSpace => {
+                self.query.pop();
+                self.refilter();
+                self.draw();
+                return;
+            }
+            Keysym::Up => {
+                if !self.filtered.is_empty() {
+                    self.selected = self.selected.saturating_sub(1);
+                }
+                self.draw();
+                return;
+            }
+            Keysym::Down => {
+                if !self.filtered.is_empty() && self.selected + 1 < self.filtered.len() {
+                    self.selected += 1;
+                }
+                self.draw();
+                return;
+            }
+            _ => {}
+        }
+        if let Some(text) = utf8 {
+            let mut changed = false;
+            for c in text.chars() {
+                if !c.is_control() {
+                    self.query.push(c);
+                    changed = true;
+                }
+            }
+            if changed {
+                self.refilter();
+                self.draw();
+            }
+        }
+    }
+
+    pub(crate) fn tick(&mut self) {
+        const DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+        const RATE: std::time::Duration = std::time::Duration::from_millis(40);
+
+        let (Some(_), Some(started), Some(last)) = (self.held, self.held_since, self.last_repeat)
+        else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        if now.duration_since(started) < DELAY {
+            return;
+        }
+        if now.duration_since(last) < RATE {
+            return;
+        }
+        self.last_repeat = Some(now);
+        eprintln!("FIRE keysym={:?} selected={}", self.held, self.selected);
+        let utf8 = self.held_utf8.clone();
+        self.apply_key(self.held.unwrap(), utf8.as_deref());
+    }
+
     fn draw(&mut self) {
+        let draw_start = std::time::Instant::now();
         let theme = self.config.load_theme().unwrap_or_default();
+        eprintln!("draw took {:?}", draw_start.elapsed());
         let stride = self.config.style.screen_width as usize * 4;
         let (buffer, canvas) = self
             .pool
@@ -155,7 +233,7 @@ impl App {
             theme.status_bar_bg,
         );
 
-        let shown = "1.NORMAL";
+        let shown = &self.mode;
         let pill_x = 2 * self.config.style.status_bar_pill_padding;
         let font_size = self.config.style.font_size_comment as f32;
         let text_width =
@@ -451,56 +529,15 @@ impl KeyboardHandler for App {
         _: u32,
         ev: KeyEvent,
     ) {
-        eprintln!("key: {:?}", ev.keysym);
-
-        match ev.keysym {
-            Keysym::Escape => {
-                self.exit = true;
-                return;
-            }
-            Keysym::Return | Keysym::KP_Enter => {
-                if let Some(&idx) = self.filtered.get(self.selected) {
-                    self.launch_exec = Some(self.entries[idx].exec.clone());
-                }
-                self.exit = true;
-                return;
-            }
-            Keysym::BackSpace => {
-                self.query.pop();
-                self.refilter();
-                self.draw();
-                return;
-            }
-            Keysym::Up => {
-                if !self.filtered.is_empty() {
-                    self.selected = self.selected.saturating_sub(1);
-                }
-                self.draw();
-                return;
-            }
-            Keysym::Down => {
-                if !self.filtered.is_empty() && self.selected + 1 < self.filtered.len() {
-                    self.selected += 1;
-                }
-                self.draw();
-                return;
-            }
-            _ => {}
-        }
-
-        if let Some(text) = &ev.utf8 {
-            let mut changed = false;
-            for c in text.chars() {
-                if !c.is_control() {
-                    self.query.push(c);
-                    changed = true;
-                }
-            }
-            if changed {
-                self.refilter();
-                self.draw();
-            }
-        }
+        self.held = match ev.keysym {
+            Keysym::Escape | Keysym::Return | Keysym::KP_Enter => None,
+            other => Some(other),
+        };
+        self.held_utf8 = ev.utf8.clone();
+        let now = std::time::Instant::now();
+        self.held_since = Some(now);
+        self.last_repeat = Some(now);
+        self.apply_key(ev.keysym, ev.utf8.as_deref());
     }
 
     fn release_key(
@@ -511,6 +548,10 @@ impl KeyboardHandler for App {
         _: u32,
         _: KeyEvent,
     ) {
+        self.held = None;
+        self.held_utf8 = None;
+        self.held_since = None;
+        self.last_repeat = None;
     }
     fn update_modifiers(
         &mut self,
@@ -519,8 +560,19 @@ impl KeyboardHandler for App {
         _: &wl_keyboard::WlKeyboard,
         _: u32,
         _: Modifiers,
+        _: smithay_client_toolkit::seat::keyboard::RawModifiers,
         _layout: u32,
     ) {
+    }
+    fn repeat_key(
+        &mut self,
+        conn: &Connection,
+        qh: &QueueHandle<Self>,
+        kb: &wl_keyboard::WlKeyboard,
+        time: u32,
+        ev: KeyEvent,
+    ) {
+        self.press_key(conn, qh, kb, time, ev);
     }
 }
 
