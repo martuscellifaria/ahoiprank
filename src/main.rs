@@ -1,9 +1,12 @@
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use calloop::{
     EventLoop,
     signals::{Signal, Signals},
 };
+use clap::Parser;
 use smithay_client_toolkit::{
     compositor::CompositorState,
     output::OutputState,
@@ -21,15 +24,15 @@ mod app;
 mod config;
 mod entries;
 mod font;
+mod frecency;
 mod icon;
 mod launcher;
 mod renderer;
 mod ui;
 
-use app::App;
-use clap::Parser;
+use app::{App, Mode};
 use config::Config;
-use entries::{load_dotfiles, load_entries};
+use entries::{load_dotfiles, load_entries, load_scripts};
 use launcher::launch;
 
 #[derive(Parser, Debug)]
@@ -41,14 +44,37 @@ struct Args {
     #[arg(short, long)]
     verbose: bool,
 
-    /// Run in dotfiles mode
     #[arg(long)]
     dotfiles: bool,
+
+    #[arg(long)]
+    scripts: bool,
+}
+
+fn socket_path() -> PathBuf {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    dir.join("ahoiprank.sock")
+}
+
+fn toggle_or_listen() -> Option<UnixListener> {
+    let path = socket_path();
+    if UnixStream::connect(&path).is_ok() {
+        return None;
+    }
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).ok()?;
+    listener.set_nonblocking(true).ok()?;
+    Some(listener)
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let t0 = Instant::now();
     let args = Args::parse();
+    let Some(ipc_listener) = toggle_or_listen() else {
+        return Ok(());
+    };
 
     let conn = Connection::connect_to_env().expect("wayland");
     let (globals, event_queue) = registry_queue_init::<App>(&conn).expect("registry");
@@ -68,34 +94,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     config.load_theme()?;
     eprintln!("config: {:?}", t0.elapsed());
 
-    let entries = if args.dotfiles {
-        load_dotfiles().unwrap_or_else(|e| {
+    let normal_entries = load_entries();
+    let dotfile_entries =
+        load_dotfiles(&config.terminal, &config.text_editor).unwrap_or_else(|e| {
             eprintln!("dotfiles load failed: {e}");
             Vec::new()
-        })
-    } else {
-        load_entries()
-    };
-    eprintln!("entries ({}): {:?}", entries.len(), t0.elapsed());
+        });
+    let script_entries = load_scripts(&config.terminal).unwrap_or_else(|e| {
+        eprintln!("scripts load failed: {e}");
+        Vec::new()
+    });
+    eprintln!(
+        "entries (normal={}, dotfiles={}, scripts={}): {:?}",
+        normal_entries.len(),
+        dotfile_entries.len(),
+        script_entries.len(),
+        t0.elapsed()
+    );
 
-    let mode = if args.dotfiles {
-        "2.DOTFILES"
-    } else {
-        "1.NORMAL"
-    };
+    let mut frecency = frecency::Frecency::load();
+    frecency.prune(
+        Mode::Normal.label(),
+        normal_entries.iter().map(|e| e.exec.as_str()),
+    );
+    frecency.prune(
+        Mode::Dotfiles.label(),
+        dotfile_entries.iter().map(|e| e.exec.as_str()),
+    );
+    frecency.prune(
+        Mode::Scripts.label(),
+        script_entries.iter().map(|e| e.exec.as_str()),
+    );
 
-    let icons: std::collections::HashMap<String, Option<Vec<u8>>> = entries
-        .iter()
-        .map(|e| {
-            (
-                e.icon.clone(),
-                icon::load_icon(&e.icon, config.style.icon_size as u32),
-            )
-        })
-        .collect();
+    let (active_mode, entries, mode_entries) = if args.scripts {
+        (
+            Mode::Scripts,
+            script_entries,
+            [normal_entries, dotfile_entries, Vec::new()],
+        )
+    } else if args.dotfiles {
+        (
+            Mode::Dotfiles,
+            dotfile_entries,
+            [normal_entries, Vec::new(), script_entries],
+        )
+    } else {
+        (
+            Mode::Normal,
+            normal_entries,
+            [Vec::new(), dotfile_entries, script_entries],
+        )
+    };
+    let mut icons: std::collections::HashMap<String, Option<Vec<u8>>> =
+        std::collections::HashMap::new();
+    for e in entries.iter().take(12) {
+        icons
+            .entry(e.icon.clone())
+            .or_insert_with(|| icon::load_icon(&e.icon, config.style.icon_size as u32));
+    }
+
     let ok = icons.values().filter(|v| v.is_some()).count();
     eprintln!("icons loaded: {ok} / {} ({:?})", icons.len(), t0.elapsed());
+
     let filtered: Vec<usize> = (0..entries.len()).collect();
+    let mode = active_mode.label();
 
     let surface = compositor.create_surface(&qh);
     let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("demo"), None);
@@ -141,6 +203,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         last_repeat: None,
         held_utf8: None,
         mode: mode.to_string(),
+        active_mode,
+        mode_entries,
+        frecency,
     };
 
     app.layer.commit();
@@ -153,6 +218,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Signals::new(&[Signal::SIGINT, Signal::SIGTERM]).unwrap(),
             |_, _, app: &mut App| {
                 app.exit = true;
+            },
+        )
+        .unwrap();
+    event_loop
+        .handle()
+        .insert_source(
+            calloop::generic::Generic::new(
+                ipc_listener,
+                calloop::Interest::READ,
+                calloop::Mode::Level,
+            ),
+            |_, listener, app: &mut App| {
+                let _ = listener.accept();
+                app.exit = true;
+                Ok(calloop::PostAction::Remove)
             },
         )
         .unwrap();
@@ -177,10 +257,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .dispatch(Some(Duration::from_millis(500)), &mut app)
             .unwrap();
     }
+    let _ = std::fs::remove_file(socket_path());
     eprintln!("loop exited");
 
     if let Some(exec) = app.launch_exec.take() {
         launch(&exec);
     }
-    return Ok(());
+    Ok(())
 }

@@ -1,5 +1,4 @@
-// use crate::font::glyph;
-use crate::font::Fonts;
+use crate::font::{Fonts, line_metrics};
 
 pub fn put(buf: &mut [u8], stride: usize, x: i32, y: i32, px: [u8; 4]) {
     if x < 0 || y < 0 {
@@ -71,7 +70,7 @@ pub fn draw_text(
     buf: &mut [u8],
     stride: usize,
     x: i32,
-    y: i32, // top of the band the text is centered in
+    y: i32,
     text: &str,
     px: [u8; 4],
     size: f32,
@@ -81,21 +80,18 @@ pub fn draw_text(
     bold: bool,
     opacity: u32,
 ) {
-    let font = if bold { &fonts.bold } else { &fonts.regular };
-    let lm = font.horizontal_line_metrics(size).unwrap();
-
-    // one baseline for the whole line, centered in the `size`-tall band
+    let lm = line_metrics(fonts, bold);
     let baseline = y as f32 + size / 2.0 + (lm.ascent - lm.descent) / 2.0;
 
     let mut pen_x = x as f32;
     for ch in text.chars() {
-        let (metrics, bitmap) = font.rasterize(ch, size);
-        if metrics.width > 0 && metrics.height > 0 {
-            let gx = pen_x as i32 + metrics.xmin;
-            let gy = (baseline - metrics.ymin as f32) as i32 - metrics.height as i32;
-            for row in 0..metrics.height {
-                for col in 0..metrics.width {
-                    let cov = bitmap[row * metrics.width + col];
+        let g = fonts.glyph(ch, size, bold);
+        if g.width > 0 && g.height > 0 {
+            let gx = pen_x as i32 + g.xmin;
+            let gy = (baseline - g.ymin as f32) as i32 - g.height;
+            for row in 0..g.height {
+                for col in 0..g.width {
+                    let cov = g.bitmap[(row * g.width + col) as usize];
                     if cov == 0 {
                         continue;
                     }
@@ -106,14 +102,14 @@ pub fn draw_text(
                     blend(
                         buf,
                         stride,
-                        gx + col as i32,
-                        gy + row as i32,
+                        gx + col,
+                        gy + row,
                         [px[0], px[1], px[2], a as u8],
                     );
                 }
             }
         }
-        pen_x += metrics.advance_width;
+        pen_x += g.advance;
         if pen_x > (width - pad) as f32 {
             break;
         }

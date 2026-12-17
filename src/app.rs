@@ -27,6 +27,36 @@ use crate::font::measure_text_width;
 use crate::renderer::{draw_icon, draw_text, fill_rect};
 use crate::{config::Config, entries::fuzzy_score_multi};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Dotfiles,
+    Scripts,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Normal, Mode::Dotfiles, Mode::Scripts];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Normal => "1.NORMAL",
+            Mode::Dotfiles => "2.DOTFILES",
+            Mode::Scripts => "3.SCRIPTS",
+        }
+    }
+
+    pub fn step(self, forward: bool) -> Self {
+        let idx = Self::ALL.iter().position(|&m| m == self).unwrap_or(0);
+        let len = Self::ALL.len();
+        let next = if forward {
+            (idx + 1) % len
+        } else {
+            (idx + len - 1) % len
+        };
+        Self::ALL[next]
+    }
+}
+
 pub struct App {
     pub(crate) registry: RegistryState,
     pub(crate) output: OutputState,
@@ -51,20 +81,50 @@ pub struct App {
     pub(crate) last_repeat: Option<std::time::Instant>,
     pub(crate) held_utf8: Option<String>,
     pub(crate) mode: String,
+    pub active_mode: Mode,
+    pub mode_entries: [Vec<Entry>; 3],
+    pub(crate) frecency: crate::frecency::Frecency,
 }
 
 impl App {
-    fn refilter(&mut self) {
-        let q = self.query.to_lowercase();
-        let mut scored: Vec<(usize, f64)> = self
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| (i, fuzzy_score_multi(&q, &e.name.to_lowercase())))
-            .filter(|(_, s)| *s > -1e8)
-            .collect();
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        self.filtered = scored.into_iter().map(|(i, _)| i).collect();
+    pub(crate) fn refilter(&mut self) {
+        let q = self.query.trim().to_lowercase();
+        let mode = self.active_mode.label();
+
+        if q.is_empty() {
+            let mut idxs: Vec<usize> = (0..self.entries.len()).collect();
+            idxs.sort_by(|&a, &b| {
+                let ea = &self.entries[a];
+                let eb = &self.entries[b];
+                let fa = self.frecency.score(mode, &ea.exec);
+                let fb = self.frecency.score(mode, &eb.exec);
+                fb.total_cmp(&fa)
+                    .then_with(|| ea.name.to_lowercase().cmp(&eb.name.to_lowercase()))
+            });
+            self.filtered = idxs;
+        } else {
+            let mut scored: Vec<(usize, f64, f64)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| {
+                    let s = fuzzy_score_multi(&q, &e.name.to_lowercase());
+                    (s > -1e8).then(|| (i, s, self.frecency.score(mode, &e.exec)))
+                })
+                .collect();
+            scored.sort_by(|a, b| {
+                b.1.total_cmp(&a.1)
+                    .then_with(|| b.2.total_cmp(&a.2))
+                    .then_with(|| {
+                        self.entries[a.0]
+                            .name
+                            .to_lowercase()
+                            .cmp(&self.entries[b.0].name.to_lowercase())
+                    })
+            });
+            self.filtered = scored.into_iter().map(|(i, _, _)| i).collect();
+        }
+
         self.selected = 0;
         self.scroll = 0;
     }
@@ -72,13 +132,6 @@ impl App {
     fn apply_key(&mut self, keysym: Keysym, utf8: Option<&str>) {
         match keysym {
             Keysym::Escape => {
-                self.exit = true;
-                return;
-            }
-            Keysym::Return | Keysym::KP_Enter => {
-                if let Some(&idx) = self.filtered.get(self.selected) {
-                    self.launch_exec = Some(self.entries[idx].exec.clone());
-                }
                 self.exit = true;
                 return;
             }
@@ -102,6 +155,16 @@ impl App {
                 self.draw();
                 return;
             }
+            Keysym::Return | Keysym::KP_Enter => {
+                if let Some(&idx) = self.filtered.get(self.selected) {
+                    let exec = self.entries[idx].exec.clone();
+                    self.frecency.bump(self.active_mode.label(), &exec);
+                    self.frecency.save();
+                    self.launch_exec = Some(exec);
+                }
+                self.exit = true;
+                return;
+            }
             _ => {}
         }
         if let Some(text) = utf8 {
@@ -117,6 +180,33 @@ impl App {
                 self.draw();
             }
         }
+    }
+
+    pub fn switch_mode(&mut self, forward: bool) {
+        let old_idx = Mode::ALL
+            .iter()
+            .position(|&m| m == self.active_mode)
+            .unwrap_or(0);
+        std::mem::swap(&mut self.entries, &mut self.mode_entries[old_idx]);
+
+        self.active_mode = self.active_mode.step(forward);
+        let new_idx = Mode::ALL
+            .iter()
+            .position(|&m| m == self.active_mode)
+            .unwrap_or(0);
+        std::mem::swap(&mut self.entries, &mut self.mode_entries[new_idx]);
+
+        for e in &self.entries {
+            self.icons.entry(e.icon.clone()).or_insert_with(|| {
+                crate::icon::load_icon(&e.icon, self.config.style.icon_size as u32)
+            });
+        }
+
+        self.mode = self.active_mode.label().to_string();
+        self.selected = 0;
+        self.scroll = 0;
+        self.refilter();
+        self.draw();
     }
 
     pub(crate) fn tick(&mut self) {
@@ -135,15 +225,12 @@ impl App {
             return;
         }
         self.last_repeat = Some(now);
-        eprintln!("FIRE keysym={:?} selected={}", self.held, self.selected);
         let utf8 = self.held_utf8.clone();
         self.apply_key(self.held.unwrap(), utf8.as_deref());
     }
 
     fn draw(&mut self) {
-        let draw_start = std::time::Instant::now();
         let theme = self.config.load_theme().unwrap_or_default();
-        eprintln!("draw took {:?}", draw_start.elapsed());
         let stride = self.config.style.screen_width as usize * 4;
         let (buffer, canvas) = self
             .pool
@@ -204,7 +291,6 @@ impl App {
         } else {
             theme.fg
         };
-        // Search bar!
         draw_text(
             canvas,
             stride,
@@ -221,7 +307,6 @@ impl App {
             128,
         );
 
-        // Lets try a status bar
         fill_rect(
             canvas,
             stride,
@@ -233,39 +318,115 @@ impl App {
             theme.status_bar_bg,
         );
 
-        let shown = &self.mode;
-        let pill_x = 2 * self.config.style.status_bar_pill_padding;
-        let font_size = self.config.style.font_size_comment as f32;
-        let text_width =
-            measure_text_width(&shown, font_size, &self.fonts, self.config.style.font_bold);
-        let pill_width = text_width + 2 * self.config.style.status_bar_pill_padding;
-        let text_x = pill_x + (pill_width - text_width) / 2;
+        if self.config.style.status_bar_visible {
+            let bar_y = self.config.style.screen_height - 3 * self.config.style.status_bar_gap;
+            let bar_h = self.config.style.status_bar_height;
+            let pad = self.config.style.status_bar_pill_padding;
+            let font_size = self.config.style.font_size_comment as f32;
+            let text_y = bar_y + (bar_h / 2) - (font_size * 7.0 / 8.0) as i32;
 
-        fill_rect(
-            canvas,
-            stride,
-            pill_x,
-            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
-            pill_width,
-            self.config.style.status_bar_height,
-            self.config.style.radius_window,
-            theme.status_bar_pill,
-        );
+            fill_rect(
+                canvas,
+                stride,
+                self.config.style.search_padding,
+                bar_y,
+                self.config.style.screen_width - self.config.style.search_padding * 2,
+                bar_h,
+                self.config.style.radius_window,
+                theme.status_bar_bg,
+            );
 
-        draw_text(
-            canvas,
-            stride,
-            text_x,
-            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
-            &shown,
-            theme.status_bar_bg,
-            font_size,
-            self.config.style.screen_width,
-            self.config.style.search_padding,
-            &self.fonts,
-            self.config.style.font_bold,
-            255,
-        );
+            match self.config.style.status_bar_style.as_str() {
+                "vim" => {
+                    let shown = &self.mode;
+                    let pill_x = 2 * pad;
+                    let text_width = measure_text_width(
+                        shown,
+                        font_size,
+                        &self.fonts,
+                        self.config.style.font_bold,
+                    );
+                    let pill_width = text_width + 2 * pad;
+                    let text_x = pill_x + (pill_width - text_width) / 2;
+
+                    fill_rect(
+                        canvas,
+                        stride,
+                        pill_x,
+                        bar_y,
+                        pill_width,
+                        bar_h,
+                        self.config.style.radius_window,
+                        theme.status_bar_pill,
+                    );
+
+                    draw_text(
+                        canvas,
+                        stride,
+                        text_x,
+                        text_y,
+                        shown,
+                        theme.status_bar_bg,
+                        font_size,
+                        self.config.style.screen_width,
+                        self.config.style.search_padding,
+                        &self.fonts,
+                        self.config.style.font_bold,
+                        255,
+                    );
+                }
+                _ => {
+                    // "tmux": draw all modes across the line, moving the pill to the active one
+                    let mut cur_x = 2 * pad;
+                    for mode in Mode::ALL {
+                        let label = mode.label();
+                        let text_width = measure_text_width(
+                            label,
+                            font_size,
+                            &self.fonts,
+                            self.config.style.font_bold,
+                        );
+                        let slot_width = text_width + 2 * pad;
+                        let text_x = cur_x + (slot_width - text_width) / 2;
+                        let is_active = mode == self.active_mode;
+
+                        if is_active {
+                            fill_rect(
+                                canvas,
+                                stride,
+                                cur_x,
+                                bar_y,
+                                slot_width,
+                                bar_h,
+                                self.config.style.radius_window,
+                                theme.status_bar_pill,
+                            );
+                        }
+
+                        draw_text(
+                            canvas,
+                            stride,
+                            text_x,
+                            text_y,
+                            label,
+                            if is_active {
+                                theme.status_bar_bg
+                            } else {
+                                theme.status_bar_fg
+                            },
+                            font_size,
+                            self.config.style.screen_width,
+                            self.config.style.search_padding,
+                            &self.fonts,
+                            self.config.style.font_bold,
+                            255,
+                        );
+
+                        cur_x += slot_width;
+                    }
+                }
+            }
+        }
 
         let list_top = self.config.style.item_height + 2 * self.config.style.icon_spacing;
         let visible_rows =
@@ -278,6 +439,15 @@ impl App {
         }
         if self.selected >= self.scroll + visible_rows {
             self.scroll = self.selected + 1 - visible_rows;
+        }
+
+        let icon_size = self.config.style.icon_size as u32;
+        for idx in self.filtered.iter().skip(self.scroll).take(visible_rows) {
+            let icon_name = &self.entries[*idx].icon;
+            if !self.icons.contains_key(icon_name) {
+                let loaded = crate::icon::load_icon(icon_name, icon_size);
+                self.icons.insert(icon_name.clone(), loaded);
+            }
         }
 
         for (row, idx) in self
@@ -329,7 +499,6 @@ impl App {
                 + 12
                 + self.config.style.icon_size
                 + self.config.style.icon_spacing;
-            // App name!
             draw_text(
                 canvas,
                 stride,
@@ -346,7 +515,6 @@ impl App {
             );
 
             if !e.comment.is_empty() {
-                // Comment!
                 draw_text(
                     canvas,
                     stride,
@@ -529,6 +697,22 @@ impl KeyboardHandler for App {
         _: u32,
         ev: KeyEvent,
     ) {
+        match ev.keysym {
+            Keysym::Tab => {
+                self.held = None;
+                self.held_utf8 = None;
+                self.switch_mode(true);
+                return;
+            }
+            Keysym::ISO_Left_Tab => {
+                self.held = None;
+                self.held_utf8 = None;
+                self.switch_mode(false);
+                return;
+            }
+            _ => {}
+        }
+
         self.held = match ev.keysym {
             Keysym::Escape | Keysym::Return | Keysym::KP_Enter => None,
             other => Some(other),

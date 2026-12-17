@@ -1,87 +1,176 @@
-use fontdue::{Font, FontSettings};
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
+use std::cell::{Ref, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::process::Command;
 
-pub struct Fonts {
-    pub regular: Font,
-    pub bold: Font,
+#[derive(Clone)]
+pub struct Glyph {
+    pub width: i32,
+    pub height: i32,
+    pub xmin: i32,
+    pub ymin: i32,
+    pub advance: f32,
+    pub bitmap: Vec<u8>,
 }
 
-fn load_from_path(path: &std::path::Path) -> Option<Font> {
-    let bytes = std::fs::read(path).ok()?;
-    Font::from_bytes(bytes, FontSettings::default()).ok()
+#[derive(Hash, Eq, PartialEq, Clone, Copy)]
+pub struct GlyphKey {
+    pub ch: char,
+    pub size: u32,
 }
 
-/// Walk the font dirs but only parse files whose *name* contains the
-/// family (spaces stripped). That avoids parsing thousands of unrelated
-/// fonts — the 1s cost in `load_system_fonts`.
-fn find_by_family(family: &str, weight: &str) -> Option<Font> {
-    let fam = family.to_lowercase().replace(' ', "");
-    let mut dirs: Vec<PathBuf> = vec![
-        PathBuf::from("/usr/share/fonts"),
-        PathBuf::from("/usr/local/share/fonts"),
-    ];
-    if let Some(home) = std::env::var_os("HOME") {
-        dirs.push(PathBuf::from(home).join(".local/share/fonts"));
-    }
+#[derive(Clone, Copy)]
+pub struct LineMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+}
 
-    let mut stack = dirs;
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
+struct FontFace {
+    font: FontVec,
+    cache: RefCell<HashMap<GlyphKey, Glyph>>,
+    metrics: LineMetrics,
+}
+
+impl FontFace {
+    fn new(font: FontVec) -> Self {
+        let scaled = font.as_scaled(em_scale(&font, 16.0));
+        let metrics = LineMetrics {
+            ascent: scaled.ascent(),
+            descent: scaled.descent(),
         };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let lname = name.to_lowercase();
-            if !(lname.ends_with(".ttf") || lname.ends_with(".otf")) {
-                continue;
-            }
-            if !lname.contains(&fam) {
-                continue;
-            }
-            let weight_ok = if weight == "bold" {
-                lname.contains("bold")
-            } else {
-                !lname.contains("bold") && !lname.contains("italic")
-            };
-            if weight_ok {
-                if let Some(f) = load_from_path(&p) {
-                    return Some(f);
-                }
-            }
+        Self {
+            font,
+            cache: RefCell::new(HashMap::new()),
+            metrics,
         }
     }
-    None
+
+    fn glyph(&self, ch: char, size: f32) -> Ref<'_, Glyph> {
+        let key = GlyphKey {
+            ch,
+            size: (size * 100.0).round() as u32,
+        };
+        if !self.cache.borrow().contains_key(&key) {
+            let scale = em_scale(&self.font, size);
+            let scaled = self.font.as_scaled(scale);
+            let gid = scaled.glyph_id(ch);
+            let advance = scaled.h_advance(gid);
+            let entry = if let Some(outlined) = self.font.outline_glyph(gid.with_scale(scale)) {
+                let bounds = outlined.px_bounds();
+                let width = bounds.width().ceil().max(0.0) as usize;
+                let height = bounds.height().ceil().max(0.0) as usize;
+                let mut bitmap = vec![0u8; width * height];
+                outlined.draw(|x, y, cov| {
+                    let idx = (y as usize) * width + (x as usize);
+                    if idx < bitmap.len() {
+                        bitmap[idx] = (cov * 255.0).round().clamp(0.0, 255.0) as u8;
+                    }
+                });
+                Glyph {
+                    width: width as i32,
+                    height: height as i32,
+                    xmin: bounds.min.x.floor() as i32,
+                    ymin: (-bounds.max.y).floor() as i32,
+                    advance,
+                    bitmap,
+                }
+            } else {
+                Glyph {
+                    width: 0,
+                    height: 0,
+                    xmin: 0,
+                    ymin: 0,
+                    advance,
+                    bitmap: Vec::new(),
+                }
+            };
+            self.cache.borrow_mut().insert(key, entry);
+        }
+        Ref::map(self.cache.borrow(), |m| &m[&key])
+    }
 }
 
-fn find_monospace(weight: &str) -> Option<Font> {
-    find_by_family("mono", weight)
+pub struct Fonts {
+    regular: FontFace,
+    bold: Option<FontFace>,
+}
+
+impl Fonts {
+    pub fn glyph(&self, ch: char, size: f32, bold: bool) -> Ref<'_, Glyph> {
+        let face = if bold {
+            self.bold.as_ref().unwrap_or(&self.regular)
+        } else {
+            &self.regular
+        };
+        face.glyph(ch, size)
+    }
+}
+
+fn em_scale(font: &FontVec, px_size: f32) -> PxScale {
+    let height = font.height_unscaled();
+    let upm = font.units_per_em().unwrap_or(height);
+    PxScale::from(px_size * (height / upm))
+}
+
+fn fc_match(pattern: &str) -> Option<PathBuf> {
+    let out = Command::new("fc-match")
+        .args(["-f", "%{file}", pattern])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?;
+    let s = s.trim();
+    if s.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(s))
+    }
+}
+
+fn load_font_file(path: &PathBuf) -> Option<FontVec> {
+    let bytes = std::fs::read(path).ok()?;
+    FontVec::try_from_vec(bytes).ok()
 }
 
 pub fn get_fonts(family: &str) -> Fonts {
-    let load = |weight: &str| -> Font {
-        find_by_family(family, weight)
-            .or_else(|| find_monospace(weight))
-            .expect("no font")
-    };
+    let direct = PathBuf::from(family);
+    let reg_path = if direct.is_file() {
+        Some(direct)
+    } else {
+        fc_match(family).or_else(|| fc_match("monospace"))
+    }
+    .expect("failed to resolve configured font and monospace fallback");
+
+    let regular_font = load_font_file(&reg_path)
+        .or_else(|| fc_match("monospace").and_then(|p| load_font_file(&p)))
+        .expect("failed to load configured font and monospace fallback");
+
+    let bold = fc_match(&format!("{family}:bold"))
+        .filter(|p| p != &reg_path)
+        .and_then(|p| load_font_file(&p))
+        .map(FontFace::new);
+
     Fonts {
-        regular: load("regular"),
-        bold: load("bold"),
+        regular: FontFace::new(regular_font),
+        bold,
     }
 }
 
 pub fn measure_text_width(text: &str, size: f32, fonts: &Fonts, bold: bool) -> i32 {
-    let font = if bold { &fonts.bold } else { &fonts.regular };
     let mut width = 0.0f32;
     for ch in text.chars() {
-        let (metrics, _) = font.rasterize(ch, size);
-        width += metrics.advance_width;
+        width += fonts.glyph(ch, size, bold).advance;
     }
     width.round() as i32
+}
+
+pub fn line_metrics(fonts: &Fonts, bold: bool) -> LineMetrics {
+    if bold {
+        fonts.bold.as_ref().unwrap_or(&fonts.regular).metrics
+    } else {
+        fonts.regular.metrics
+    }
 }

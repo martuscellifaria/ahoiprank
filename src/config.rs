@@ -1,6 +1,4 @@
 use serde::Deserialize;
-use std::fs::File;
-use std::io::BufReader;
 use xdg::BaseDirectories;
 
 #[derive(Debug, Deserialize)]
@@ -16,19 +14,8 @@ impl Config {
     pub fn load() -> Result<Self, Box<dyn std::error::Error>> {
         let base = BaseDirectories::new()?;
         let path = base.get_config_home().join("ahoiprank").join("config.json");
-
-        // let mut dotfiles: Vec<String> = vec![];
-        // for entry in std::fs::read_dir(&config_home)? {
-        //     let entry = entry?;
-        //     let path = entry.path();
-        //     if path.is_dir() {
-        //         dotfiles.push(path.display().to_string());
-        //     }
-        // }
         let contents = std::fs::read_to_string(&path).unwrap_or_else(|_| String::new());
-
         let cfg: Config = serde_json::from_str(&contents).unwrap_or_default();
-
         Ok(cfg)
     }
 
@@ -56,7 +43,6 @@ pub struct Style {
     pub vertical_position: String,
 
     pub status_bar_visible: bool,
-    pub status_bar_position: String,
     pub status_bar_height: i32,
     pub status_bar_gap: i32,
     pub status_bar_pill_padding: i32,
@@ -91,7 +77,6 @@ impl Default for Style {
             vertical_position: "center".to_string(),
 
             status_bar_visible: true,
-            status_bar_position: "bottom".to_string(),
             status_bar_height: 20,
             status_bar_gap: 12,
             status_bar_pill_padding: 14,

@@ -3,6 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use serde::Deserialize;
 use xdg::BaseDirectories;
 
 #[derive(Clone)]
@@ -11,6 +12,20 @@ pub struct Entry {
     pub exec: String,
     pub comment: String,
     pub icon: String,
+}
+
+#[derive(Deserialize)]
+struct ScriptsFile {
+    scripts: Vec<ScriptItem>,
+}
+
+#[derive(Deserialize)]
+struct ScriptItem {
+    name: String,
+    script: String,
+    icon: Option<String>,
+    #[serde(default)]
+    persistent_terminal: bool,
 }
 
 fn desktop_dirs() -> Vec<PathBuf> {
@@ -99,21 +114,10 @@ pub fn load_entries() -> Vec<Entry> {
     out
 }
 
-// pub fn load_dotfiles() -> Vec<Entry> {
-//     let base = BaseDirectories::new()?;
-//     let path = base.get_config_home();
-//
-//     let mut dotfiles: Vec<String> = vec![];
-//     for entry in std::fs::read_dir(&path)? {
-//         let entry = entry?;
-//         let path = entry.path();
-//         if path.is_dir() {
-//             dotfiles.push(path.display().to_string());
-//         }
-//     }
-// }
-
-pub fn load_dotfiles() -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
+pub fn load_dotfiles(
+    terminal: &str,
+    editor: &str,
+) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
     let base = BaseDirectories::new()?;
     let path = base.get_config_home();
 
@@ -122,6 +126,7 @@ pub fn load_dotfiles() -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
         let entry = entry?;
         let p = entry.path();
         if p.is_dir() {
+            let full_path = p.to_string_lossy().into_owned();
             let name = p
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -129,13 +134,49 @@ pub fn load_dotfiles() -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
                 .to_string();
             dotfiles.push(Entry {
                 name,
-                exec: p.display().to_string(),
-                icon: String::new(),
-                comment: String::new(),
+                exec: format!("{} -e {} {}", terminal, editor, p.display()),
+                icon: "folder".to_string(),
+                comment: full_path,
             });
         }
     }
+    dotfiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     Ok(dotfiles)
+}
+
+fn shell_single_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub fn load_scripts(terminal: &str) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
+    let base = BaseDirectories::new()?;
+    let path = base.get_config_home().join("ahoiprank/scripts.json");
+    let raw = fs::read_to_string(&path)?;
+    let parsed: ScriptsFile = serde_json::from_str(&raw)?;
+
+    let mut scripts: Vec<Entry> = parsed
+        .scripts
+        .into_iter()
+        .map(|item| {
+            let cmd = if item.persistent_terminal {
+                format!("{}; exec \"${{SHELL:-/bin/sh}}\"", item.script)
+            } else {
+                item.script.clone()
+            };
+            let exec = format!("{} -e sh -c {}", terminal, shell_single_quote(&cmd));
+            Entry {
+                name: item.name,
+                exec,
+                comment: item.script,
+                icon: item
+                    .icon
+                    .unwrap_or_else(|| "utilities-terminal".to_string()),
+            }
+        })
+        .collect();
+
+    scripts.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(scripts)
 }
 
 fn fuzzy_score(term: &str, target: &str) -> f64 {
