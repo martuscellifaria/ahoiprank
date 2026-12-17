@@ -32,7 +32,7 @@ mod ui;
 
 use app::{App, Mode};
 use config::Config;
-use entries::{load_dotfiles, load_entries, load_scripts};
+use entries::{load_dotfiles, load_entries, load_projects, load_scripts};
 use launcher::launch;
 
 #[derive(Parser, Debug)]
@@ -49,6 +49,12 @@ struct Args {
 
     #[arg(long)]
     scripts: bool,
+
+    #[arg(long)]
+    projects: bool,
+
+    #[arg(long)]
+    refresh_projects: bool,
 }
 
 fn socket_path() -> PathBuf {
@@ -91,7 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("config load failed ({e}), using defaults");
         Config::default()
     });
-    config.load_theme()?;
+    let theme = config.load_theme()?;
     eprintln!("config: {:?}", t0.elapsed());
 
     let normal_entries = load_entries();
@@ -104,11 +110,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("scripts load failed: {e}");
         Vec::new()
     });
+
+    let project_entries =
+        load_projects(&config.terminal, &config.text_editor, args.refresh_projects).unwrap_or_else(
+            |e| {
+                eprintln!("projects load failed: {e}");
+                Vec::new()
+            },
+        );
     eprintln!(
-        "entries (normal={}, dotfiles={}, scripts={}): {:?}",
+        "entries (normal={}, dotfiles={}, scripts={}, projects={}): {:?}",
         normal_entries.len(),
         dotfile_entries.len(),
         script_entries.len(),
+        project_entries.len(),
         t0.elapsed()
     );
 
@@ -125,37 +140,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Mode::Scripts.label(),
         script_entries.iter().map(|e| e.exec.as_str()),
     );
+    frecency.prune(
+        Mode::Projects.label(),
+        project_entries.iter().map(|e| e.exec.as_str()),
+    );
 
-    let (active_mode, entries, mode_entries) = if args.scripts {
+    let (active_mode, entries, mode_entries) = if args.projects {
+        (
+            Mode::Projects,
+            project_entries,
+            [normal_entries, dotfile_entries, script_entries, Vec::new()],
+        )
+    } else if args.scripts {
         (
             Mode::Scripts,
             script_entries,
-            [normal_entries, dotfile_entries, Vec::new()],
+            [normal_entries, dotfile_entries, Vec::new(), project_entries],
         )
     } else if args.dotfiles {
         (
             Mode::Dotfiles,
             dotfile_entries,
-            [normal_entries, Vec::new(), script_entries],
+            [normal_entries, Vec::new(), script_entries, project_entries],
         )
     } else {
         (
             Mode::Normal,
             normal_entries,
-            [Vec::new(), dotfile_entries, script_entries],
+            [Vec::new(), dotfile_entries, script_entries, project_entries],
         )
     };
-    let mut icons: std::collections::HashMap<String, Option<Vec<u8>>> =
-        std::collections::HashMap::new();
-    for e in entries.iter().take(12) {
-        icons
-            .entry(e.icon.clone())
-            .or_insert_with(|| icon::load_icon(&e.icon, config.style.icon_size as u32));
-    }
 
-    let ok = icons.values().filter(|v| v.is_some()).count();
-    eprintln!("icons loaded: {ok} / {} ({:?})", icons.len(), t0.elapsed());
-
+    let icons = std::collections::HashMap::new();
     let filtered: Vec<usize> = (0..entries.len()).collect();
     let mode = active_mode.label();
 
@@ -206,8 +222,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         active_mode,
         mode_entries,
         frecency,
+        theme,
+        first_frame_drawn: false,
+        pending_icons: false,
+        alt_held: false,
     };
 
+    app.refilter();
     app.layer.commit();
 
     let mut event_loop: EventLoop<App> = EventLoop::try_new().unwrap();

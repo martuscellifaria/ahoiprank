@@ -130,26 +130,65 @@ fn fc_match(pattern: &str) -> Option<PathBuf> {
     }
 }
 
+fn font_paths_file(family: &str) -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let key = family.to_lowercase().replace([' ', '/'], "_");
+    Some(base.join("ahoiprank").join(format!("font-paths-{key}.txt")))
+}
+
+fn resolve_pair(family: &str) -> (PathBuf, Option<PathBuf>) {
+    let direct = PathBuf::from(family);
+    if direct.is_file() {
+        return (direct, None);
+    }
+    if let Some(memo) = font_paths_file(family) {
+        if let Ok(text) = std::fs::read_to_string(&memo) {
+            let mut lines = text.lines();
+            if let Some(reg) = lines.next().map(PathBuf::from).filter(|p| p.is_file()) {
+                let bold = lines
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_file());
+                return (reg, bold);
+            }
+        }
+    }
+    let reg = fc_match(family)
+        .or_else(|| fc_match("monospace"))
+        .expect("failed to resolve configured font and monospace fallback");
+    let bold = fc_match(&format!("{family}:bold")).filter(|p| p != &reg);
+    if let Some(memo) = font_paths_file(family) {
+        if let Some(parent) = memo.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let body = format!(
+            "{}\n{}\n",
+            reg.to_string_lossy(),
+            bold.as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        );
+        let _ = std::fs::write(memo, body);
+    }
+    (reg, bold)
+}
+
 fn load_font_file(path: &PathBuf) -> Option<FontVec> {
     let bytes = std::fs::read(path).ok()?;
     FontVec::try_from_vec(bytes).ok()
 }
 
 pub fn get_fonts(family: &str) -> Fonts {
-    let direct = PathBuf::from(family);
-    let reg_path = if direct.is_file() {
-        Some(direct)
-    } else {
-        fc_match(family).or_else(|| fc_match("monospace"))
-    }
-    .expect("failed to resolve configured font and monospace fallback");
+    let (reg_path, bold_path) = resolve_pair(family);
 
     let regular_font = load_font_file(&reg_path)
         .or_else(|| fc_match("monospace").and_then(|p| load_font_file(&p)))
         .expect("failed to load configured font and monospace fallback");
 
-    let bold = fc_match(&format!("{family}:bold"))
-        .filter(|p| p != &reg_path)
+    let bold = bold_path
         .and_then(|p| load_font_file(&p))
         .map(FontFace::new);
 

@@ -22,26 +22,28 @@ use wayland_client::{
     protocol::{wl_keyboard, wl_output, wl_seat, wl_shm, wl_surface},
 };
 
-use crate::entries::Entry;
+use crate::config::{Config, Theme};
+use crate::entries::{Entry, fuzzy_score_multi};
 use crate::font::measure_text_width;
 use crate::renderer::{draw_icon, draw_text, fill_rect};
-use crate::{config::Config, entries::fuzzy_score_multi};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Normal,
     Dotfiles,
     Scripts,
+    Projects,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Normal, Mode::Dotfiles, Mode::Scripts];
+    pub const ALL: [Mode; 4] = [Mode::Normal, Mode::Dotfiles, Mode::Scripts, Mode::Projects];
 
     pub fn label(self) -> &'static str {
         match self {
             Mode::Normal => "1.NORMAL",
             Mode::Dotfiles => "2.DOTFILES",
             Mode::Scripts => "3.SCRIPTS",
+            Mode::Projects => "4.PROJECTS",
         }
     }
 
@@ -74,6 +76,7 @@ pub struct App {
     pub(crate) exit: bool,
     pub(crate) launch_exec: Option<String>,
     pub(crate) config: Config,
+    pub(crate) theme: Theme,
     pub(crate) icons: std::collections::HashMap<String, Option<Vec<u8>>>,
     pub(crate) fonts: crate::font::Fonts,
     pub(crate) held: Option<Keysym>,
@@ -82,8 +85,11 @@ pub struct App {
     pub(crate) held_utf8: Option<String>,
     pub(crate) mode: String,
     pub active_mode: Mode,
-    pub mode_entries: [Vec<Entry>; 3],
+    pub mode_entries: [Vec<Entry>; 4],
     pub(crate) frecency: crate::frecency::Frecency,
+    pub(crate) first_frame_drawn: bool,
+    pub(crate) pending_icons: bool,
+    pub(crate) alt_held: bool,
 }
 
 impl App {
@@ -161,10 +167,22 @@ impl App {
                     self.frecency.bump(self.active_mode.label(), &exec);
                     self.frecency.save();
                     self.launch_exec = Some(exec);
+                    self.exit = true;
+                } else if self.active_mode == Mode::Scripts {
+                    if let Some(exec) =
+                        crate::entries::save_and_build_script(&self.query, &self.config.terminal)
+                    {
+                        self.frecency.bump(self.active_mode.label(), &exec);
+                        self.frecency.save();
+                        self.launch_exec = Some(exec);
+                        self.exit = true;
+                    }
+                } else {
+                    self.exit = true;
                 }
-                self.exit = true;
                 return;
             }
+
             _ => {}
         }
         if let Some(text) = utf8 {
@@ -183,24 +201,24 @@ impl App {
     }
 
     pub fn switch_mode(&mut self, forward: bool) {
-        let old_idx = Mode::ALL
-            .iter()
-            .position(|&m| m == self.active_mode)
-            .unwrap_or(0);
-        std::mem::swap(&mut self.entries, &mut self.mode_entries[old_idx]);
+        self.set_mode(self.active_mode.step(forward));
+    }
 
-        self.active_mode = self.active_mode.step(forward);
-        let new_idx = Mode::ALL
-            .iter()
-            .position(|&m| m == self.active_mode)
-            .unwrap_or(0);
-        std::mem::swap(&mut self.entries, &mut self.mode_entries[new_idx]);
-
-        for e in &self.entries {
-            self.icons.entry(e.icon.clone()).or_insert_with(|| {
-                crate::icon::load_icon(&e.icon, self.config.style.icon_size as u32)
-            });
+    pub fn set_mode(&mut self, target: Mode) {
+        if target == self.active_mode {
+            return;
         }
+        let idx = |mode: Mode| Mode::ALL.iter().position(|&m| m == mode).unwrap_or(0);
+
+        std::mem::swap(
+            &mut self.entries,
+            &mut self.mode_entries[idx(self.active_mode)],
+        );
+        self.active_mode = target;
+        std::mem::swap(
+            &mut self.entries,
+            &mut self.mode_entries[idx(self.active_mode)],
+        );
 
         self.mode = self.active_mode.label().to_string();
         self.selected = 0;
@@ -210,6 +228,12 @@ impl App {
     }
 
     pub(crate) fn tick(&mut self) {
+        if self.pending_icons {
+            self.pending_icons = false;
+            self.draw();
+            return;
+        }
+
         const DELAY: std::time::Duration = std::time::Duration::from_millis(400);
         const RATE: std::time::Duration = std::time::Duration::from_millis(40);
 
@@ -230,7 +254,7 @@ impl App {
     }
 
     fn draw(&mut self) {
-        let theme = self.config.load_theme().unwrap_or_default();
+        let theme = &self.theme;
         let stride = self.config.style.screen_width as usize * 4;
         let (buffer, canvas) = self
             .pool
@@ -306,25 +330,12 @@ impl App {
             self.config.style.font_bold,
             128,
         );
-
-        fill_rect(
-            canvas,
-            stride,
-            self.config.style.search_padding,
-            self.config.style.screen_height - 3 * self.config.style.status_bar_gap,
-            self.config.style.screen_width as i32 - self.config.style.search_padding * 2,
-            self.config.style.status_bar_height,
-            self.config.style.radius_window,
-            theme.status_bar_bg,
-        );
-
         if self.config.style.status_bar_visible {
             let bar_y = self.config.style.screen_height - 3 * self.config.style.status_bar_gap;
             let bar_h = self.config.style.status_bar_height;
             let pad = self.config.style.status_bar_pill_padding;
             let font_size = self.config.style.font_size_comment as f32;
             let text_y = bar_y + (bar_h / 2) - (font_size * 7.0 / 8.0) as i32;
-
             fill_rect(
                 canvas,
                 stride,
@@ -335,7 +346,6 @@ impl App {
                 self.config.style.radius_window,
                 theme.status_bar_bg,
             );
-
             match self.config.style.status_bar_style.as_str() {
                 "vim" => {
                     let shown = &self.mode;
@@ -348,7 +358,6 @@ impl App {
                     );
                     let pill_width = text_width + 2 * pad;
                     let text_x = pill_x + (pill_width - text_width) / 2;
-
                     fill_rect(
                         canvas,
                         stride,
@@ -359,7 +368,6 @@ impl App {
                         self.config.style.radius_window,
                         theme.status_bar_pill,
                     );
-
                     draw_text(
                         canvas,
                         stride,
@@ -376,7 +384,6 @@ impl App {
                     );
                 }
                 _ => {
-                    // "tmux": draw all modes across the line, moving the pill to the active one
                     let mut cur_x = 2 * pad;
                     for mode in Mode::ALL {
                         let label = mode.label();
@@ -389,7 +396,6 @@ impl App {
                         let slot_width = text_width + 2 * pad;
                         let text_x = cur_x + (slot_width - text_width) / 2;
                         let is_active = mode == self.active_mode;
-
                         if is_active {
                             fill_rect(
                                 canvas,
@@ -402,7 +408,6 @@ impl App {
                                 theme.status_bar_pill,
                             );
                         }
-
                         draw_text(
                             canvas,
                             stride,
@@ -421,35 +426,35 @@ impl App {
                             self.config.style.font_bold,
                             255,
                         );
-
                         cur_x += slot_width;
                     }
                 }
             }
         }
-
         let list_top = self.config.style.item_height + 2 * self.config.style.icon_spacing;
         let visible_rows =
             ((self.config.style.screen_height as i32 - list_top - self.config.style.search_padding)
                 / self.config.style.item_height)
                 .max(1) as usize;
-
         if self.selected < self.scroll {
             self.scroll = self.selected;
         }
         if self.selected >= self.scroll + visible_rows {
             self.scroll = self.selected + 1 - visible_rows;
         }
-
-        let icon_size = self.config.style.icon_size as u32;
-        for idx in self.filtered.iter().skip(self.scroll).take(visible_rows) {
-            let icon_name = &self.entries[*idx].icon;
-            if !self.icons.contains_key(icon_name) {
-                let loaded = crate::icon::load_icon(icon_name, icon_size);
-                self.icons.insert(icon_name.clone(), loaded);
+        if self.first_frame_drawn {
+            let icon_size = self.config.style.icon_size as u32;
+            for idx in self.filtered.iter().skip(self.scroll).take(visible_rows) {
+                let icon_name = &self.entries[*idx].icon;
+                if !self.icons.contains_key(icon_name) {
+                    let loaded = crate::icon::load_icon(icon_name, icon_size);
+                    self.icons.insert(icon_name.clone(), loaded);
+                }
             }
+        } else {
+            self.first_frame_drawn = true;
+            self.pending_icons = true;
         }
-
         for (row, idx) in self
             .filtered
             .iter()
@@ -471,7 +476,6 @@ impl App {
                 );
             }
             let e = &self.entries[*idx];
-
             let icon_x = self.config.style.search_padding + 12;
             let icon_y = y + (self.config.style.item_height - self.config.style.icon_size) / 2;
             match self.icons.get(&e.icon).and_then(|o| o.as_ref()) {
@@ -494,7 +498,6 @@ impl App {
                     theme.fg_dim,
                 ),
             }
-
             let text_x = self.config.style.search_padding
                 + 12
                 + self.config.style.icon_size
@@ -513,7 +516,6 @@ impl App {
                 self.config.style.font_bold,
                 255,
             );
-
             if !e.comment.is_empty() {
                 draw_text(
                     canvas,
@@ -531,7 +533,6 @@ impl App {
                 );
             }
         }
-
         if self.filtered.is_empty() {
             draw_text(
                 canvas,
@@ -549,7 +550,6 @@ impl App {
                 255,
             );
         }
-
         let s = self.layer.wl_surface();
         s.attach(Some(buffer.wl_buffer()), 0, 0);
         s.damage_buffer(
@@ -561,7 +561,6 @@ impl App {
         s.commit();
     }
 }
-
 impl CompositorHandler for App {
     fn scale_factor_changed(
         &mut self,
@@ -597,7 +596,6 @@ impl CompositorHandler for App {
     ) {
     }
 }
-
 impl OutputHandler for App {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output
@@ -606,12 +604,10 @@ impl OutputHandler for App {
     fn update_output(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_output::WlOutput) {}
 }
-
 impl LayerShellHandler for App {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
         self.exit = true;
     }
-
     fn configure(
         &mut self,
         _: &Connection,
@@ -626,7 +622,6 @@ impl LayerShellHandler for App {
         self.draw();
     }
 }
-
 impl SeatHandler for App {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seat
@@ -664,7 +659,6 @@ impl SeatHandler for App {
     }
     fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
 }
-
 impl KeyboardHandler for App {
     fn enter(
         &mut self,
@@ -688,7 +682,6 @@ impl KeyboardHandler for App {
     ) {
         eprintln!("kb leave");
     }
-
     fn press_key(
         &mut self,
         _: &Connection,
@@ -712,6 +705,21 @@ impl KeyboardHandler for App {
             }
             _ => {}
         }
+        if self.alt_held {
+            let target = match ev.keysym {
+                Keysym::_1 => Some(Mode::Normal),
+                Keysym::_2 => Some(Mode::Dotfiles),
+                Keysym::_3 => Some(Mode::Scripts),
+                Keysym::_4 => Some(Mode::Projects),
+                _ => None,
+            };
+            if let Some(mode) = target {
+                self.held = None;
+                self.held_utf8 = None;
+                self.set_mode(mode);
+                return;
+            }
+        }
 
         self.held = match ev.keysym {
             Keysym::Escape | Keysym::Return | Keysym::KP_Enter => None,
@@ -723,7 +731,6 @@ impl KeyboardHandler for App {
         self.last_repeat = Some(now);
         self.apply_key(ev.keysym, ev.utf8.as_deref());
     }
-
     fn release_key(
         &mut self,
         _: &Connection,
@@ -743,11 +750,13 @@ impl KeyboardHandler for App {
         _: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
         _: u32,
-        _: Modifiers,
+        mods: Modifiers,
         _: smithay_client_toolkit::seat::keyboard::RawModifiers,
         _layout: u32,
     ) {
+        self.alt_held = mods.alt;
     }
+
     fn repeat_key(
         &mut self,
         conn: &Connection,
@@ -759,13 +768,11 @@ impl KeyboardHandler for App {
         self.press_key(conn, qh, kb, time, ev);
     }
 }
-
 impl ShmHandler for App {
     fn shm_state(&mut self) -> &mut Shm {
         &mut self.shm
     }
 }
-
 delegate_compositor!(App);
 delegate_output!(App);
 delegate_shm!(App);
@@ -773,7 +780,6 @@ delegate_layer!(App);
 delegate_registry!(App);
 delegate_seat!(App);
 delegate_keyboard!(App);
-
 impl ProvidesRegistryState for App {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
