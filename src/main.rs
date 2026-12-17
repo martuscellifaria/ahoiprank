@@ -28,7 +28,6 @@ mod frecency;
 mod icon;
 mod launcher;
 mod renderer;
-mod ui;
 
 use app::{App, Mode};
 use config::Config;
@@ -52,9 +51,6 @@ struct Args {
 
     #[arg(long)]
     projects: bool,
-
-    #[arg(long)]
-    refresh_projects: bool,
 }
 
 fn socket_path() -> PathBuf {
@@ -112,12 +108,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let project_entries =
-        load_projects(&config.terminal, &config.text_editor, args.refresh_projects).unwrap_or_else(
-            |e| {
-                eprintln!("projects load failed: {e}");
-                Vec::new()
-            },
-        );
+        load_projects(&config.terminal, &config.text_editor).unwrap_or_else(|e| {
+            eprintln!("projects load failed: {e}");
+            Vec::new()
+        });
     eprintln!(
         "entries (normal={}, dotfiles={}, scripts={}, projects={}): {:?}",
         normal_entries.len(),

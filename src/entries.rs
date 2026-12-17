@@ -313,19 +313,6 @@ pub fn fuzzy_score_multi(query: &str, target: &str) -> f64 {
     total
 }
 
-#[derive(Serialize, Deserialize)]
-struct ProjectsCacheFile {
-    projects: Vec<CachedProject>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct CachedProject {
-    name: String,
-    path: String,
-    #[serde(default = "default_folder_icon")]
-    icon: String,
-}
-
 fn default_folder_icon() -> String {
     "folder".to_string()
 }
@@ -452,28 +439,8 @@ fn project_entry(name: String, path: String, icon: String, terminal: &str, edito
 pub fn load_projects(
     terminal: &str,
     editor: &str,
-    refresh: bool,
 ) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
-    let base = BaseDirectories::new()?;
-    let cache_path = base.get_cache_home().join("ahoiprank/projects.json");
-
-    if !refresh {
-        if let Ok(raw) = fs::read_to_string(&cache_path) {
-            if let Ok(cached) = serde_json::from_str::<ProjectsCacheFile>(&raw) {
-                let mut entries: Vec<Entry> = cached
-                    .projects
-                    .into_iter()
-                    .filter(|p| !p.path.is_empty())
-                    .map(|p| project_entry(p.name, p.path, p.icon, terminal, editor))
-                    .collect();
-                if !entries.is_empty() {
-                    entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-                    return Ok(entries);
-                }
-            }
-        }
-    }
-
+    let t = std::time::Instant::now();
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("projects: HOME is not set");
         return Ok(Vec::new());
@@ -515,10 +482,9 @@ pub fn load_projects(
         }
     });
 
-    let mut repos = found.into_inner().unwrap();
-    repos.sort();
-
-    let cached_items: Vec<CachedProject> = repos
+    let mut entries: Vec<Entry> = found
+        .into_inner()
+        .unwrap()
         .into_iter()
         .map(|p| {
             let path = p.to_string_lossy().into_owned();
@@ -527,41 +493,10 @@ pub fn load_projects(
                 .and_then(|n| n.to_str())
                 .unwrap_or("")
                 .to_string();
-            CachedProject {
-                name,
-                path,
-                icon: default_folder_icon(),
-            }
+            project_entry(name, path, default_folder_icon(), terminal, editor)
         })
         .collect();
-
-    if let Some(parent) = cache_path.parent() {
-        if let Err(e) = fs::create_dir_all(parent) {
-            eprintln!("projects: create_dir_all({parent:?}) failed: {e}");
-        }
-    }
-    match serde_json::to_string_pretty(&ProjectsCacheFile {
-        projects: cached_items
-            .iter()
-            .map(|c| CachedProject {
-                name: c.name.clone(),
-                path: c.path.clone(),
-                icon: c.icon.clone(),
-            })
-            .collect(),
-    }) {
-        Ok(json) => {
-            if let Err(e) = fs::write(&cache_path, json) {
-                eprintln!("projects: write({cache_path:?}) failed: {e}");
-            }
-        }
-        Err(e) => eprintln!("projects: serialize failed: {e}"),
-    }
-
-    let mut entries: Vec<Entry> = cached_items
-        .into_iter()
-        .map(|p| project_entry(p.name, p.path, p.icon, terminal, editor))
-        .collect();
     entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    eprintln!("projects live scan ({}): {:?}", entries.len(), t.elapsed());
     Ok(entries)
 }
