@@ -1,7 +1,7 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use xdg::BaseDirectories;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Config {
     pub text_editor: String,
@@ -17,6 +17,16 @@ impl Config {
         let contents = std::fs::read_to_string(&path).unwrap_or_else(|_| String::new());
         let cfg: Config = serde_json::from_str(&contents).unwrap_or_default();
         Ok(cfg)
+    }
+
+    pub fn save(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let base = BaseDirectories::new()?;
+        let dir = base.get_config_home().join("ahoiprank");
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("config.json");
+        let json = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, json)?;
+        Ok(())
     }
 
     pub fn load_theme(&self) -> Result<Theme, Box<dyn std::error::Error>> {
@@ -35,7 +45,7 @@ impl Default for Config {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Style {
     pub screen_width: i32,
@@ -113,7 +123,7 @@ pub struct Theme {
     pub fg_dim: [u8; 4],
     pub border: [u8; 4],
     pub selection: [u8; 4],
-    pub accent: [u8; 4],
+    // pub accent: [u8; 4],
     pub status_bar_bg: [u8; 4],
     pub status_bar_fg: [u8; 4],
     pub status_bar_pill: [u8; 4],
@@ -135,6 +145,7 @@ impl Theme {
             Ok(Theme::default())
         }
     }
+
     pub fn list_available() -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let base = BaseDirectories::new()?;
         let dir = base.get_config_home().join("ahoiprank").join("themes");
@@ -163,7 +174,7 @@ impl Default for Theme {
             fg_dim: parse_hex("#616e88"),
             border: parse_hex("#4c566aff"),
             selection: parse_hex("#434c5e"),
-            accent: parse_hex("#88c0d0"),
+            // accent: parse_hex("#88c0d0"),
             status_bar_bg: parse_hex("#292e39"),
             status_bar_fg: parse_hex("#d8dee9"),
             status_bar_pill: parse_hex("#a3be8c"),
@@ -192,7 +203,7 @@ struct RawTheme {
     fg_dim: String,
     border: String,
     selection: String,
-    accent: String,
+    // accent: String,
     status_bar_bg: String,
     status_bar_fg: String,
     status_bar_pill: String,
@@ -208,7 +219,7 @@ impl<'de> Deserialize<'de> for Theme {
             fg_dim: parse_hex(&raw.fg_dim),
             border: parse_hex(&raw.border),
             selection: parse_hex(&raw.selection),
-            accent: parse_hex(&raw.accent),
+            // accent: parse_hex(&raw.accent),
             status_bar_bg: parse_hex(&raw.status_bar_bg),
             status_bar_fg: parse_hex(&raw.status_bar_fg),
             status_bar_pill: parse_hex(&raw.status_bar_pill),

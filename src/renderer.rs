@@ -10,7 +10,7 @@ pub fn put(buf: &mut [u8], stride: usize, x: i32, y: i32, px: [u8; 4]) {
     }
 }
 
-pub fn blend(buf: &mut [u8], stride: usize, x: i32, y: i32, src: [u8; 4]) {
+fn blend(buf: &mut [u8], stride: usize, x: i32, y: i32, src: [u8; 4]) {
     if x < 0 || y < 0 {
         return;
     }

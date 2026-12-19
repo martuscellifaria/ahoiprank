@@ -30,7 +30,7 @@ mod launcher;
 mod renderer;
 
 use app::{App, Mode};
-use config::Config;
+use config::{Config, Theme};
 use entries::{load_dotfiles, load_entries, load_projects, load_scripts};
 use launcher::launch;
 
@@ -93,8 +93,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("config load failed ({e}), using defaults");
         Config::default()
     });
+
+    let themes = Theme::list_available().unwrap_or_default();
     let theme = config.load_theme()?;
     eprintln!("config: {:?}", t0.elapsed());
+    let theme_idx = themes.iter().position(|t| t == &config.theme).unwrap_or(0);
 
     let normal_entries = load_entries();
     let dotfile_entries =
@@ -220,6 +223,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         first_frame_drawn: false,
         pending_icons: false,
         alt_held: false,
+        ctrl_held: false,
+        theme_idx,
+        themes,
     };
 
     app.refilter();

@@ -79,6 +79,13 @@ impl Mode {
             _ => None,
         }
     }
+    fn from_ctrl_key(keysym: Keysym) -> Option<bool> {
+        match keysym {
+            Keysym::Right | Keysym::rightarrow => Some(true),
+            Keysym::Left | Keysym::leftarrow => Some(false),
+            _ => None,
+        }
+    }
 }
 
 struct DrawCtx<'a> {
@@ -362,6 +369,9 @@ pub struct App {
     pub(crate) first_frame_drawn: bool,
     pub(crate) pending_icons: bool,
     pub(crate) alt_held: bool,
+    pub(crate) ctrl_held: bool,
+    pub(crate) themes: Vec<String>,
+    pub(crate) theme_idx: usize,
 }
 
 impl App {
@@ -429,6 +439,29 @@ impl App {
         self.selected = 0;
         self.scroll = 0;
         self.refilter();
+        self.draw();
+    }
+
+    pub fn cycle_theme(&mut self, forward: bool) {
+        if self.themes.is_empty() {
+            return;
+        }
+        let len = self.themes.len();
+        self.theme_idx = if forward {
+            (self.theme_idx + 1) % len
+        } else {
+            (self.theme_idx + len - 1) % len
+        };
+        let name = self.themes[self.theme_idx].clone();
+
+        match Theme::load(&name) {
+            Ok(t) => {
+                self.config.theme = name;
+                self.theme = t;
+                self.config.save();
+            }
+            Err(e) => eprintln!("theme load failed for {name}: {e}"),
+        }
         self.draw();
     }
 
@@ -728,6 +761,13 @@ impl KeyboardHandler for App {
                 return;
             }
         }
+        if self.ctrl_held {
+            if let Some(forward) = Mode::from_ctrl_key(ev.keysym) {
+                self.clear_held_key();
+                self.cycle_theme(forward);
+                return;
+            }
+        }
         self.held = match ev.keysym {
             Keysym::Escape | Keysym::Return | Keysym::KP_Enter => None,
             other => Some(other),
@@ -759,6 +799,7 @@ impl KeyboardHandler for App {
         _layout: u32,
     ) {
         self.alt_held = mods.alt;
+        self.ctrl_held = mods.ctrl;
     }
     fn repeat_key(
         &mut self,
