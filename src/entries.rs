@@ -440,7 +440,6 @@ pub fn load_projects(
     terminal: &str,
     editor: &str,
 ) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
-    let t = std::time::Instant::now();
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
         eprintln!("projects: HOME is not set");
         return Ok(Vec::new());
@@ -497,6 +496,5 @@ pub fn load_projects(
         })
         .collect();
     entries.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    eprintln!("projects live scan ({}): {:?}", entries.len(), t.elapsed());
     Ok(entries)
 }

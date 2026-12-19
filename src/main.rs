@@ -1,6 +1,6 @@
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use calloop::{
     EventLoop,
@@ -72,7 +72,6 @@ fn toggle_or_listen() -> Option<UnixListener> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let t0 = Instant::now();
     let args = Args::parse();
     let Some(ipc_listener) = toggle_or_listen() else {
         return Ok(());
@@ -81,13 +80,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let conn = Connection::connect_to_env().expect("wayland");
     let (globals, event_queue) = registry_queue_init::<App>(&conn).expect("registry");
     let qh = event_queue.handle();
-    eprintln!("wayland init: {:?}", t0.elapsed());
 
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor");
     let layer_shell = LayerShell::bind(&globals, &qh).expect("wlr-layer-shell");
     let shm = Shm::bind(&globals, &qh).expect("wl_shm");
     let seat = SeatState::new(&globals, &qh);
-    eprintln!("globals bound: {:?}", t0.elapsed());
 
     let config = Config::load().unwrap_or_else(|e| {
         eprintln!("config load failed ({e}), using defaults");
@@ -96,7 +93,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let themes = Theme::list_available().unwrap_or_default();
     let theme = config.load_theme()?;
-    eprintln!("config: {:?}", t0.elapsed());
     let theme_idx = themes.iter().position(|t| t == &config.theme).unwrap_or(0);
 
     let normal_entries = load_entries();
@@ -115,14 +111,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("projects load failed: {e}");
             Vec::new()
         });
-    eprintln!(
-        "entries (normal={}, dotfiles={}, scripts={}, projects={}): {:?}",
-        normal_entries.len(),
-        dotfile_entries.len(),
-        script_entries.len(),
-        project_entries.len(),
-        t0.elapsed()
-    );
 
     let mut frecency = frecency::Frecency::load();
     frecency.prune(
@@ -180,17 +168,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
     layer.set_exclusive_zone(-1);
-    eprintln!("layer setup: {:?}", t0.elapsed());
 
     let pool = SlotPool::new(
         (config.style.screen_width * config.style.screen_height * 4) as usize,
         &shm,
     )
     .expect("slot pool");
-    eprintln!("pool: {:?}", t0.elapsed());
 
     let fonts = font::get_fonts(&config.style.font_family);
-    eprintln!("fonts: {:?}", t0.elapsed());
 
     let mut app = App {
         registry: RegistryState::new(&globals),
@@ -271,15 +256,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .unwrap();
 
-    eprintln!("startup took {:?}", t0.elapsed());
-    eprintln!("entering loop");
     while !app.exit {
         event_loop
             .dispatch(Some(Duration::from_millis(500)), &mut app)
             .unwrap();
     }
     let _ = std::fs::remove_file(socket_path());
-    eprintln!("loop exited");
 
     if let Some(exec) = app.launch_exec.take() {
         launch(&exec);

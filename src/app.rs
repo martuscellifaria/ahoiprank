@@ -81,8 +81,8 @@ impl Mode {
     }
     fn from_ctrl_key(keysym: Keysym) -> Option<bool> {
         match keysym {
-            Keysym::Right | Keysym::rightarrow => Some(true),
-            Keysym::Left | Keysym::leftarrow => Some(false),
+            Keysym::n | Keysym::N => Some(true),
+            Keysym::p | Keysym::P => Some(false),
             _ => None,
         }
     }
@@ -458,7 +458,9 @@ impl App {
             Ok(t) => {
                 self.config.theme = name;
                 self.theme = t;
-                self.config.save();
+                self.config.save().unwrap_or_else(|e| {
+                    eprintln!("cannot save theme to config.json: {e}");
+                });
             }
             Err(e) => eprintln!("theme load failed for {name}: {e}"),
         }
@@ -688,7 +690,6 @@ impl SeatHandler for App {
         if cap == Capability::Keyboard && self.kb.is_none() {
             match self.seat.get_keyboard::<App, App>(qh, &seat, None) {
                 Ok(kb) => {
-                    eprintln!("keyboard bound");
                     self.kb = Some(kb);
                 }
                 Err(e) => eprintln!("keyboard bind failed: {e}"),
@@ -721,7 +722,6 @@ impl KeyboardHandler for App {
         _: &[u32],
         _: &[Keysym],
     ) {
-        eprintln!("kb enter");
     }
     fn leave(
         &mut self,
@@ -731,7 +731,6 @@ impl KeyboardHandler for App {
         _: &wl_surface::WlSurface,
         _: u32,
     ) {
-        eprintln!("kb leave");
     }
     fn press_key(
         &mut self,
