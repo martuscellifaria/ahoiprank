@@ -27,6 +27,8 @@ I recently created `ahoiplank` as an usecase for my C++ scaffolfing tool called 
 
 After a couple of weeks doing some research at the spare time, I gave some Rust libs a try. The only one I really enjoyed using whas this `Smithay`. It felt great, so I will do it all on top of it (and `Serde`, as well).
 
+Since the main purpose here is to learn Rust, use of generative AI is only when I am lazy to search at the Rust book or I need to find libraries. I would use normally Google for this, but the search engines are unuseable these days.
+
 ## How to build
 
 Your three options are `cargo` (for building and running), `make` (for installing) or `nix` (for building/installing/running from the flake.nix). That means:
