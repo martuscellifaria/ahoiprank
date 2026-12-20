@@ -1,0 +1,22 @@
+{
+    "scripts": [
+        {
+            "icon": "utilities-terminal",
+            "name": "python3",
+            "persistent_terminal": true,
+            "script": "python3"
+        },
+        {
+            "icon": "utilities-terminal",
+            "name": "echo Ahoi!",
+            "persistent_terminal": true,
+            "script": "echo Ahoi!"
+        },
+        {
+            "icon": "utilities-terminal",
+            "name": "Git Watcher",
+            "persistent_terminal": true,
+            "script": "zsh -c 'source ~/.zshrc && cd ~/Projekte/rust/ahoiprank/ && cargo run --release'"
+        }
+    ]
+}

@@ -1,0 +1,12 @@
+{
+    "bg": "#1c1618",
+    "bg_input": "#271e21",
+    "fg": "#e8d6d0",
+    "fg_dim": "#7d6a67",
+    "border": "#3d2e32ff",
+    "selection": "#332428f7",
+    "accent": "#e0a48a",
+    "status_bar_bg": "#140f11",
+    "status_bar_fg": "#e8d6d0",
+    "status_bar_pill": "#c98b9f"
+}

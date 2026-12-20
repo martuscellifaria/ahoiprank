@@ -1,0 +1,31 @@
+{
+  "text_editor": "nvim",
+  "terminal": "alacritty",
+  "style": {
+    "screen_width": 640,
+    "screen_height": 420,
+    "vertical_position": "center",
+    "status_bar_visible": true,
+    "status_bar_height": 20,
+    "status_bar_gap": 12,
+    "status_bar_pill_padding": 14,
+    "status_bar_style": "tmux",
+    "layout_margin": 16,
+    "layout_spacing": 12,
+    "search_padding": 16,
+    "item_height": 44,
+    "item_padding": 12,
+    "icon_size": 24,
+    "icon_spacing": 10,
+    "radius_window": 0,
+    "radius_item": 0,
+    "border_width": 0,
+    "font_family": "Monospace",
+    "font_size_search": 18,
+    "font_size_title": 14,
+    "font_size_comment": 13,
+    "font_bold": true,
+    "columns": 1
+  },
+  "theme": "gh_dark"
+}
