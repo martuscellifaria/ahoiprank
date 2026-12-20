@@ -35,7 +35,6 @@ fn read_theme_name() -> Vec<String> {
     out
 }
 
-/// Returns ordered `(theme_root_dir, subdirs_from_index_theme)` without walking any files.
 fn theme_search_dirs() -> &'static Vec<(PathBuf, Vec<String>)> {
     static DIRS: OnceLock<Vec<(PathBuf, Vec<String>)>> = OnceLock::new();
     DIRS.get_or_init(|| {

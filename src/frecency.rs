@@ -67,7 +67,6 @@ impl Frecency {
         let Ok(json) = serde_json::to_vec(self) else {
             return;
         };
-        // Atomic write via temp file + rename (same guarantee as QSaveFile)
         let tmp = path.with_extension("json.tmp");
         if std::fs::write(&tmp, json).is_ok() {
             let _ = std::fs::rename(tmp, path);
