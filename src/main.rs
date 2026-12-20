@@ -27,12 +27,15 @@ mod font;
 mod frecency;
 mod icon;
 mod launcher;
+mod mode;
 mod renderer;
+mod ui;
 
-use app::{App, Mode};
+use app::App;
 use config::{Config, Theme};
 use entries::{load_dotfiles, load_entries, load_projects, load_scripts};
 use launcher::launch;
+use mode::Mode;
 
 #[derive(Parser, Debug)]
 #[command(version, about)]

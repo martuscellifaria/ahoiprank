@@ -27,316 +27,14 @@ use wayland_client::{
 
 use crate::config::{Config, Theme};
 use crate::entries::{Entry, fuzzy_score_multi, save_and_build_script};
-use crate::font::{Fonts, measure_text_width};
+use crate::font::Fonts;
 use crate::frecency::Frecency;
 use crate::icon::load_icon;
-use crate::renderer::{draw_icon, draw_text, fill_rect};
+use crate::mode::Mode;
+use crate::ui::{self, Frame};
 
 const REPEAT_DELAY: Duration = Duration::from_millis(400);
 const REPEAT_RATE: Duration = Duration::from_millis(40);
-const ROW_INNER_PAD: i32 = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Normal = 0,
-    Dotfiles = 1,
-    Scripts = 2,
-    Projects = 3,
-}
-
-impl Mode {
-    pub const ALL: [Mode; 4] = [Mode::Normal, Mode::Dotfiles, Mode::Scripts, Mode::Projects];
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Normal => "1.NORMAL",
-            Mode::Dotfiles => "2.DOTFILES",
-            Mode::Scripts => "3.SCRIPTS",
-            Mode::Projects => "4.PROJECTS",
-        }
-    }
-
-    pub fn step(self, forward: bool) -> Self {
-        let len = Self::ALL.len();
-        let next = if forward {
-            (self.index() + 1) % len
-        } else {
-            (self.index() + len - 1) % len
-        };
-        Self::ALL[next]
-    }
-
-    fn from_alt_key(keysym: Keysym) -> Option<Self> {
-        match keysym {
-            Keysym::_1 => Some(Mode::Normal),
-            Keysym::_2 => Some(Mode::Dotfiles),
-            Keysym::_3 => Some(Mode::Scripts),
-            Keysym::_4 => Some(Mode::Projects),
-            _ => None,
-        }
-    }
-    fn from_ctrl_key(keysym: Keysym) -> Option<bool> {
-        match keysym {
-            Keysym::n | Keysym::N => Some(true),
-            Keysym::p | Keysym::P => Some(false),
-            _ => None,
-        }
-    }
-}
-
-struct DrawCtx<'a> {
-    config: &'a Config,
-    theme: &'a Theme,
-    fonts: &'a Fonts,
-    icons: &'a HashMap<String, Option<Vec<u8>>>,
-    entries: &'a [Entry],
-    filtered: &'a [usize],
-    query: &'a str,
-    selected: usize,
-    scroll: usize,
-    active_mode: Mode,
-}
-
-impl<'a> DrawCtx<'a> {
-    fn draw_label(
-        &self,
-        canvas: &mut [u8],
-        stride: usize,
-        x: i32,
-        y: i32,
-        text: &str,
-        color: [u8; 4],
-        size: f32,
-        opacity: u32,
-    ) {
-        draw_text(
-            canvas,
-            stride,
-            x,
-            y,
-            text,
-            color,
-            size,
-            self.config.style.screen_width,
-            self.config.style.search_padding,
-            self.fonts,
-            self.config.style.font_bold,
-            opacity,
-        );
-    }
-
-    fn draw_frame(&self, canvas: &mut [u8], stride: usize) {
-        let style = &self.config.style;
-        let theme = self.theme;
-
-        for px in canvas.chunks_exact_mut(4) {
-            px.copy_from_slice(&theme.bg);
-        }
-        fill_rect(
-            canvas,
-            stride,
-            0,
-            0,
-            style.screen_width,
-            style.screen_height,
-            style.radius_window,
-            theme.border,
-        );
-        fill_rect(
-            canvas,
-            stride,
-            style.border_width,
-            style.border_width,
-            style.screen_width - 2 * style.border_width,
-            style.screen_height - 2 * style.border_width,
-            (style.radius_window - style.border_width).max(0),
-            theme.bg,
-        );
-    }
-
-    fn draw_search_bar(&self, canvas: &mut [u8], stride: usize) {
-        let style = &self.config.style;
-        let search_h = (style.font_size_search as f32 * 0.4) as i32 + 2 * style.search_padding;
-
-        fill_rect(
-            canvas,
-            stride,
-            style.search_padding,
-            style.search_padding,
-            style.screen_width - style.search_padding * 2,
-            search_h,
-            style.radius_window,
-            self.theme.bg_input,
-        );
-
-        let (shown, color) = if self.query.is_empty() {
-            ("Search…", self.theme.fg_dim)
-        } else {
-            (self.query, self.theme.fg)
-        };
-        let text_y = style.search_padding + search_h / 2 - 3 * style.font_size_search / 4;
-        self.draw_label(
-            canvas,
-            stride,
-            style.search_padding + 10,
-            text_y,
-            shown,
-            color,
-            style.font_size_search as f32,
-            128,
-        );
-    }
-
-    fn draw_status_bar(&self, canvas: &mut [u8], stride: usize) {
-        let style = &self.config.style;
-        if !style.status_bar_visible {
-            return;
-        }
-
-        let bar_y = style.screen_height - 3 * style.status_bar_gap;
-        let bar_h = style.status_bar_height;
-        let pad = style.status_bar_pill_padding;
-        let font_size = style.font_size_comment as f32;
-        let text_y = bar_y + (bar_h / 2) - (font_size * 7.0 / 8.0) as i32;
-
-        fill_rect(
-            canvas,
-            stride,
-            style.search_padding,
-            bar_y,
-            style.screen_width - style.search_padding * 2,
-            bar_h,
-            style.radius_window,
-            self.theme.status_bar_bg,
-        );
-
-        let mut cur_x = 2 * pad;
-        let items: &[Mode] = if style.status_bar_style == "vim" {
-            std::slice::from_ref(&self.active_mode)
-        } else {
-            &Mode::ALL
-        };
-
-        for &mode in items {
-            let label = mode.label();
-            let text_w = measure_text_width(label, font_size, self.fonts, style.font_bold);
-            let slot_w = text_w + 2 * pad;
-            let text_x = cur_x + (slot_w - text_w) / 2;
-            let is_active = mode == self.active_mode;
-
-            if is_active {
-                fill_rect(
-                    canvas,
-                    stride,
-                    cur_x,
-                    bar_y,
-                    slot_w,
-                    bar_h,
-                    style.radius_window,
-                    self.theme.status_bar_pill,
-                );
-            }
-            let fg = if is_active {
-                self.theme.status_bar_bg
-            } else {
-                self.theme.status_bar_fg
-            };
-            self.draw_label(canvas, stride, text_x, text_y, label, fg, font_size, 255);
-            cur_x += slot_w;
-        }
-    }
-
-    fn draw_entries(&self, canvas: &mut [u8], stride: usize, list_top: i32, visible_rows: usize) {
-        let style = &self.config.style;
-        let theme = self.theme;
-
-        if self.filtered.is_empty() {
-            let empty_y = list_top + style.item_height / 2 - style.font_size_comment / 2;
-            self.draw_label(
-                canvas,
-                stride,
-                style.search_padding + ROW_INNER_PAD,
-                empty_y,
-                "No matches",
-                theme.fg,
-                style.font_size_comment as f32,
-                255,
-            );
-            return;
-        }
-
-        let icon_x = style.search_padding + ROW_INNER_PAD;
-        let text_x = icon_x + style.icon_size + style.icon_spacing;
-
-        for (row, &idx) in self
-            .filtered
-            .iter()
-            .enumerate()
-            .skip(self.scroll)
-            .take(visible_rows)
-        {
-            let y = list_top + (row - self.scroll) as i32 * style.item_height;
-            if row == self.selected {
-                fill_rect(
-                    canvas,
-                    stride,
-                    style.search_padding,
-                    y,
-                    style.screen_width - style.search_padding * 2,
-                    style.item_height,
-                    style.radius_item,
-                    theme.selection,
-                );
-            }
-
-            let entry = &self.entries[idx];
-            let icon_y = y + (style.item_height - style.icon_size) / 2;
-            match self.icons.get(&entry.icon).and_then(Option::as_deref) {
-                Some(bytes) => draw_icon(canvas, stride, icon_x, icon_y, style.icon_size, bytes),
-                None => fill_rect(
-                    canvas,
-                    stride,
-                    icon_x,
-                    icon_y,
-                    style.icon_size,
-                    style.icon_size,
-                    style.radius_item,
-                    theme.fg_dim,
-                ),
-            }
-
-            let title_y = y + style.item_height / 4 - style.font_size_title / 2;
-            self.draw_label(
-                canvas,
-                stride,
-                text_x,
-                title_y,
-                &entry.name,
-                theme.fg,
-                style.font_size_title as f32,
-                255,
-            );
-
-            if !entry.comment.is_empty() {
-                let comment_y = y + 3 * style.item_height / 4 - style.font_size_comment;
-                self.draw_label(
-                    canvas,
-                    stride,
-                    text_x,
-                    comment_y,
-                    &entry.comment,
-                    theme.fg_dim,
-                    style.font_size_comment as f32,
-                    255,
-                );
-            }
-        }
-    }
-}
 
 pub struct App {
     pub(crate) registry: RegistryState,
@@ -572,14 +270,18 @@ impl App {
             }
         }
     }
-
-    fn draw(&mut self) {
+    fn layout(&self) -> (i32, i32, i32, usize) {
         let width = self.config.style.screen_width;
         let height = self.config.style.screen_height;
         let list_top = self.config.style.item_height + 2 * self.config.style.icon_spacing;
         let visible_rows = ((height - list_top - self.config.style.search_padding)
             / self.config.style.item_height)
             .max(1) as usize;
+        (width, height, list_top, visible_rows)
+    }
+
+    fn draw(&mut self) {
+        let (width, height, list_top, visible_rows) = self.layout();
         if self.selected < self.scroll {
             self.scroll = self.selected;
         }
@@ -592,7 +294,7 @@ impl App {
             .pool
             .create_buffer(width, height, stride as i32, wl_shm::Format::Argb8888)
             .expect("create_buffer");
-        let ctx = DrawCtx {
+        let mut frame = Frame {
             config: &self.config,
             theme: &self.theme,
             fonts: &self.fonts,
@@ -603,11 +305,12 @@ impl App {
             selected: self.selected,
             scroll: self.scroll,
             active_mode: self.active_mode,
+            canvas,
+            stride,
+            list_top,
+            visible_rows,
         };
-        ctx.draw_frame(canvas, stride);
-        ctx.draw_search_bar(canvas, stride);
-        ctx.draw_status_bar(canvas, stride);
-        ctx.draw_entries(canvas, stride, list_top, visible_rows);
+        ui::draw(&mut frame);
         let surface = self.layer.wl_surface();
         surface.attach(Some(buffer.wl_buffer()), 0, 0);
         surface.damage_buffer(0, 0, width, height);
