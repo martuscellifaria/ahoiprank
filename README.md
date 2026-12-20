@@ -1,7 +1,7 @@
 # AhoiPrank <img src="assets/ahoiprank.png" width="30" height="30" alt="icon">
 
-[![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Wayland](https://img.shields.io/badge/Wayland-FFB71B?style=for-the-badge&logo=wayland&logoColor=black)](https://wayland.freedesktop.org/)
+[![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=orange)](https://www.rust-lang.org/)
+[![Wayland](https://img.shields.io/badge/Wayland-123456?style=for-the-badge&logo=wayland&logoColor=black)](https://wayland.freedesktop.org/)
 
 A developer-centered Wayland launcher that looks pretty out of the box.
 It is written using the [Smithay Client Toolkit](https://github.com/Smithay/client-toolkit) and my motivations were to have no background daemon, like I did in [AhoiPlank](https://github.com/martuscellifaria/ahoiplank) and to start my first project in Rust. That means: The prank is like the plank, but in Rust for the love of the game.
