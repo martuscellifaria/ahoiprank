@@ -29,9 +29,15 @@
           nativeBuildInputs = with pkgs; [
             pkg-config
             makeBinaryWrapper
+            installShellFiles
           ];
 
           buildInputs = runtimeLibs;
+
+          postInstall = ''
+            install -Dm644 assets/ahoiprank.desktop $out/share/applications/ahoiprank.desktop
+            install -Dm644 assets/ahoiprank.png $out/share/icons/hicolor/256x256/apps/ahoiprank.png
+          '';
 
           postFixup = ''
             wrapProgram $out/bin/${manifest.name} \
@@ -39,6 +45,7 @@
           '';
 
           meta.mainProgram = manifest.name;
+          meta.platforms = pkgs.lib.platforms.linux;
         };
 
         devShells.default = pkgs.mkShell {
@@ -54,4 +61,3 @@
       }
     );
 }
-

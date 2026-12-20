@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ahoiprank
+Comment=A fast daemon free developer-centered launcher for Wayland
+Exec=ahoiprank
+Icon=ahoiprank
+Terminal=false
+Categories=Utility;
