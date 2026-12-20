@@ -1,6 +1,6 @@
 # AhoiPrank <img src="assets/ahoiprank.png" width="30" height="30" alt="icon">
 
-![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
+[![Rust](https://shields.io)](https://rust-lang.org)
 [![Wayland](https://img.shields.io/badge/Wayland-FFB71B?style=for-the-badge&logo=wayland&logoColor=black)](https://wayland.freedesktop.org/)
 
 A developer-centered Wayland launcher that looks pretty out of the box.
