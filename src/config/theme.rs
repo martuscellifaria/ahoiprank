@@ -53,15 +53,15 @@ impl Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            bg: parse_hex("#2e3440"),
-            bg_input: parse_hex("#3b4252"),
-            fg: parse_hex("#d8dee9"),
-            fg_dim: parse_hex("#616e88"),
-            border: parse_hex("#4c566aff"),
-            selection: parse_hex("#434c5e"),
-            status_bar_bg: parse_hex("#292e39"),
-            status_bar_fg: parse_hex("#d8dee9"),
-            status_bar_pill: parse_hex("#a3be8c"),
+            bg: parse_hex("#0b0f14"),
+            bg_input: parse_hex("#131a22"),
+            fg: parse_hex("#b6c2cf"),
+            fg_dim: parse_hex("#4b5a68"),
+            border: parse_hex("#223040ff"),
+            selection: parse_hex("#1b2733f7"),
+            status_bar_bg: parse_hex("#070a0e"),
+            status_bar_fg: parse_hex("#b6c2cf"),
+            status_bar_pill: parse_hex("#26a69a"),
         }
     }
 }

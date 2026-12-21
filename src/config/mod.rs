@@ -98,16 +98,16 @@ impl Default for Style {
 
             layout_margin: 16,
             layout_spacing: 12,
-            search_padding: 8,
+            search_padding: 16,
 
             item_height: 44,
             item_padding: 12,
             icon_size: 24,
             icon_spacing: 10,
 
-            radius_window: 14,
-            radius_item: 8,
-            border_width: 2,
+            radius_window: 0,
+            radius_item: 0,
+            border_width: 0,
 
             font_family: "monospace".to_string(),
             font_size_search: 18,
