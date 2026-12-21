@@ -128,3 +128,8 @@ For theme switching you can just press `Ctrl + p` for previous and `Ctrl + n` fo
 You can also add your themes to the directory.
 
 I think that's it for now.
+
+## License
+
+This project is licensed under the Mozilla Public License 2.0 (MPL-2.0).
+See the [LICENSE](LICENSE) file for the full text.
